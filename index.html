@@ -572,6 +572,40 @@
     body:has(#mapTitle:not(.hidden)) #compass { bottom: calc(max(18px, env(safe-area-inset-bottom)) + 76px) !important; }
     .maplibregl-ctrl-scale { margin-bottom: 84px !important; }
   }
+
+  /* ---------- how to play: one picture, one sentence per step ---------- */
+  #tutorial .card { max-width: 380px; position: relative; text-align: center; padding: 22px 24px 20px; }
+  #tutStep { display: flex; gap: 6px; justify-content: center; margin-bottom: 14px; }
+  #tutStep i { width: 8px; height: 8px; border-radius: 50%; background: #fff8e744; }
+  #tutStep i.on { background: var(--gold); }
+  #tutorial h2 { margin: 0 0 12px; }
+  #tutClose { position: absolute; top: 10px; right: 12px; background: none; border: 0; box-shadow: none; color: var(--paper);
+    font-size: 18px; padding: 4px 8px; }
+  #tutArt { min-height: 0; padding: 0; border: 0; background: none; margin: 0 0 14px; }
+  #tutText { margin: 0 0 4px; font-size: calc(13px * var(--ts)); line-height: 1.6; }
+  #tutorial .buttons { justify-content: center; }
+  #tutorial .buttons .hidden { display: none; }
+  #tutorial .buttons button { min-width: 110px; }
+  .tA { position: relative; height: 110px; border-radius: 8px; background: #6e954d; overflow: hidden;
+    background-image: linear-gradient(#0000 47%, #c9c2ad 47% 53%, #0000 53%), linear-gradient(90deg, #0000 47%, #c9c2ad 47% 53%, #0000 53%); }
+  .tA .you { position: absolute; width: 14px; height: 18px; background: var(--gold); border: 3px solid var(--ink); border-radius: 3px;
+    left: 18%; top: 58%; }
+  .tA.zone .ring { position: absolute; left: 58%; top: 14%; width: 70px; height: 70px; border: 3px dashed var(--gold);
+    border-radius: 50%; display: grid; place-items: center; color: var(--gold); font-style: normal; font-size: 26px;
+    background: #ffd23f22; animation: tAPulse 1.6s ease-in-out infinite; }
+  .tA.walk .pin { position: absolute; left: 70%; top: 22%; width: 16px; height: 16px; background: var(--gold); border: 3px solid var(--ink);
+    transform: rotate(45deg); animation: tABob 1s ease-in-out infinite alternate; }
+  .tA.walk .trail { position: absolute; left: calc(18% + 12px); top: calc(22% + 14px); width: 52%; height: 36%;
+    border-top: 3px dashed #fff8e7; border-right: 3px dashed #fff8e7; }
+  .tA.heat, .tA.cards { display: flex; gap: 10px; align-items: center; justify-content: center; background-image: none;
+    background: #fff8e70d; }
+  .tA.heat span { padding: 8px 12px; border: 3px solid var(--ink); border-radius: 6px; color: var(--ink); font-size: calc(12px * var(--ts)); }
+  .tA.cards span { width: 52px; height: 72px; display: grid; place-items: center; background: var(--paper); color: var(--ink);
+    border: 3px solid var(--ink); border-radius: 6px; font-size: 24px; box-shadow: 0 3px 0 var(--ink); }
+  .tA.cards span:nth-child(2) { transform: translateY(-8px); background: var(--gold); }
+  @keyframes tAPulse { 50% { transform: scale(1.08); } }
+  @keyframes tABob { to { transform: translateY(-6px) rotate(45deg); } }
+  @media (prefers-reduced-motion: reduce) { .tA * { animation: none !important; } }
 </style>
 </head>
 <body>
@@ -644,11 +678,12 @@
 
 <section id="tutorial" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="tutTitle">
   <div class="card panel">
-    <div class="title-sm" id="tutStep"></div>
+    <div id="tutStep" role="img"></div>
     <h2 id="tutTitle"></h2>
     <div id="tutArt" aria-hidden="true"></div>
     <p id="tutText" class="lead"></p>
-    <div class="buttons"><button id="tutBack" class="secondary">Back</button><button id="tutNext">Next</button><button id="tutClose" class="secondary">Close</button></div>
+    <div class="buttons"><button id="tutBack" class="secondary">Back</button><button id="tutNext">Next</button></div>
+    <button id="tutClose" class="link" type="button" aria-label="Close">✕</button>
   </div>
 </section>
 
@@ -4575,43 +4610,31 @@ async function replay() {
 }
 
 // ---------- tutorial ----------
+// How to play: four steps, each one picture and one sentence ({tap} becomes Click or Tap, {checks} the real count).
 const TUTORIAL = [
-  ['Find the zone, then the building', '1. Find the zone → 2. Guess the building',
-    "Somewhere a few hundred metres from you (450 to 900 m on Normal) is a hidden zone around one building. Stage 1: find the zone. The temperature tells you how close you are to the zone, not to the building. Stage 2: inside the zone, pick a hint and guess the building. A photo taken inside the zone is pinned to the side; recognise it and you can head straight there."],
-  ['Drop a pin, walk there', 'Click the ground → a pin · click the pin again → walk there',
-    "Click the ground to drop a gold pin, then click the pin again (or double-click) to walk there. Clicking somewhere else just moves the pin; dragging to look around never moves you. Each walk counts as the shortest route there. For longer trips, open the map (M) and do the same. Esc (or Menu) pauses: controls, sound, or quit to the main menu."],
-  ['Check the temperature', '<kbd>Space</kbd> or Check this spot<br><span style="color:#6f8cff">Cold · Search east from here</span><br><span style="color:#ff9f1c">Warmer · Closer to the zone</span>',
-    "You have 6 checks on Normal (8 on Easy, 4 on Hard). Each check says warmer (closer to the zone) or colder (farther), and the warmest is starred on the map. If your third check misses, a radar pops up showing which quarter of the compass the zone is in (click the compass to see it again). A check reaches 15 m around you. Out of checks? Your next check is a final search."],
-  ['Pick a hint blind', 'EASY ×1 what you can see<br>NORMAL ×1.5 what students know<br>HARD ×2 campus history',
-    "In the zone, choose a face-down hint card. Harder hints are worth more. Then click the building you think it is. You get 3 guesses."],
-  ['Score out of 1000', 'Route up to 400 (full at 80% efficiency) · guess 250/100/25<br>hint bonus up to +250 · checks saved up to 100',
-    'Walk efficiently, save checks, take harder hints and guess right first time. At the end you see the building, its story, and your route against the shortest one.'],
+  ['Find the zone', `<div class="tA zone"><i class="you"></i><i class="ring">?</i></div>`,
+    'A zone is hidden around one building near you. Find the zone, then guess the building.'],
+  ['Walk', `<div class="tA walk"><i class="you"></i><b class="trail"></b><i class="pin"></i></div>`,
+    '{tap} the ground to drop a pin. {tap} the pin again to walk there.'],
+  ['Check the heat', `<div class="tA heat"><span style="background:#6f8cff">Cold</span><span style="background:#ff9f1c">Warmer</span><span style="background:#ff4d2e">Hot</span></div>`,
+    'Check to feel the heat: warmer means closer to the zone. You get {checks} checks.'],
+  ['Guess the building', `<div class="tA cards"><span>?</span><span>?</span><span>?</span></div>`,
+    'In the zone, pick a hint card, then {tap} the building. Three guesses.'],
 ];
-// Phones and tablets have no keyboard: the same steps, told with taps and pinches.
 const TOUCH = matchMedia('(pointer: coarse)').matches;
-const TUTORIAL_TOUCH = {
-  1: ['Tap the ground → a pin · tap the pin again → walk there',
-    "Tap the ground to drop a gold pin, then tap the pin again (or double-tap) to walk there. Tapping somewhere else just moves the pin; dragging and pinching never move you. Each walk counts as the shortest route there. For longer trips, open the map and do the same."],
-  2: ['Check this spot<br><span style="color:#6f8cff">Cold · Search east from here</span><br><span style="color:#ff9f1c">Warmer · Closer to the zone</span>',
-    "You have 6 checks on Normal (8 on Easy, 4 on Hard). Each check says warmer (closer to the zone) or colder (farther), and the warmest is starred on the map. If your third check misses, a radar pops up showing which quarter of the compass the zone is in (click the compass to see it again). A check reaches 15 m around you. Out of checks? Your next check is a final search."],
-};
 let tutorialStep = 0;
 function showTutorial(step) {
   tutorialStep = Math.max(0, Math.min(TUTORIAL.length - 1, step));
-  const [title, keyArt, keyText] = TUTORIAL[tutorialStep];
-  let [art, text] = TOUCH && TUTORIAL_TOUCH[tutorialStep] || [keyArt, keyText];
+  const [title, art, text] = TUTORIAL[tutorialStep];
   const name = chosenMode === 'daily' ? 'normal' : $('difficulty').dataset.value || 'normal';
-  const settings = difficultyOptions.find(option => option.name === name)
-    || { checks: 6, minStartDistance: 450, maxStartDistance: 900 };
-  if (tutorialStep === 0) text = text.replace('A hidden zone is around one building.',
-    `A hidden zone is ${settings.minStartDistance} to ${settings.maxStartDistance} m away, around one building.`);
-  if (tutorialStep === 1) text = text.replace('Each gives a temperature:',
-    `You have ${settings.checks} checks. Each gives a temperature:`);
-  $('tutStep').textContent = `How to play · ${tutorialStep + 1} of ${TUTORIAL.length}`;
+  const checks = (difficultyOptions.find(option => option.name === name) || { checks: 6 }).checks;
+  $('tutStep').replaceChildren(...TUTORIAL.map((_, i) => Object.assign(document.createElement('i'),
+    { className: i === tutorialStep ? 'on' : '' })));
+  $('tutStep').setAttribute('aria-label', `Step ${tutorialStep + 1} of ${TUTORIAL.length}`);
   $('tutTitle').textContent = title;
   $('tutArt').innerHTML = art;
-  $('tutText').textContent = text;
-  $('tutBack').disabled = tutorialStep === 0;
+  $('tutText').textContent = text.replaceAll('{tap}', TOUCH ? 'Tap' : 'Click').replace('{checks}', checks);
+  $('tutBack').classList.toggle('hidden', tutorialStep === 0);
   $('tutNext').textContent = tutorialStep === TUTORIAL.length - 1 ? 'Play' : 'Next';
   hide('title'); show('tutorial');
   $('tutNext').focus();
