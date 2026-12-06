@@ -3990,9 +3990,10 @@ const LocalRules = (() => {
       round.stage = 'identify'; round.zoneAt = Date.now();
       return ok({ type: 'checked', point: here, number: round.checks.length, checksRemaining: round.settings.checks - round.checks.length, finalSearch: false, zoneFound: true, zone: zoneView });
     }
-    const heat = d < 150 ? 'hot' : d < 300 ? 'warm' : d < 500 ? 'cool' : 'cold';
     const last = round.checks[round.checks.length - 1];
     const temperature = temperatureFor(d);
+    // The band follows the temperature shown, so word, colour and number agree (Expedition.heatAt).
+    const heat = temperature >= 32.5 ? 'hot' : temperature >= 25 ? 'warm' : temperature >= 15 ? 'cool' : 'cold';
     // The trend follows the readings, so it never says more than the temperature does (Expedition.check).
     const trend = !last ? 'first' : temperature === last.temperature ? 'same' : temperature > last.temperature ? 'warmer' : 'colder';
     round.checks.push({ point: here, heat, trend, metres: d, temperature });
