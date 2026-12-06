@@ -472,6 +472,26 @@
 #guideList button { display: block; width: 100%; margin: 3px 0; text-align: left; }
 #guideDetail { overflow: auto; }
 @media (max-width: 560px) { #guideContent { grid-template-columns: 1fr; grid-template-rows: minmax(120px, 0.9fr) minmax(130px, 1fr); } }
+
+  /* Large text (Settings > Text size, up to 175%): nothing may be cut off. Labels wrap instead of clipping, Start and
+     practice stack when they don't fit side by side, the pinned clue and the phone coach sit below the HUD however
+     tall it grows (--hud-bottom, measured), and the phone's bottom row gives Check, Menu and Map a third each. */
+  button { max-width: 100%; overflow-wrap: anywhere; }
+  .card button { white-space: normal; }
+  #title .startRow { grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(150px * var(--ts))), 1fr)); }
+  #title .startRow button { white-space: normal; }
+  #hud { max-width: calc(100vw - 24px); box-sizing: border-box; }
+  #stages { flex-wrap: wrap; white-space: normal; }
+  #clueCard.pinned { top: calc(var(--hud-bottom, 112px) + 12px); }
+  @media (max-width: 640px), (pointer: coarse) {
+    #checkBtn, #mapBtn { font-size: min(calc(14px * var(--ts)), 4.4vw); max-width: 30vw; }
+    #checkBtn { min-width: 0; }
+    #controlsBtn { font-size: min(calc(11px * var(--ts)), 3.4vw); max-width: 30vw; white-space: nowrap; }
+    #controlsBtn kbd { display: none; }
+  }
+  @media (max-width: 640px) {
+    #coach, body:has(#mapTitle:not(.hidden)) #coach, #coach.low { top: calc(var(--hud-bottom, 92px) + 12px); }
+  }
 </style>
 </head>
 <body>
@@ -5106,6 +5126,9 @@ function setTextSize(value) {
   return size;
 }
 setTextSize(store.get('textSize'));
+/** Where the HUD ends, for the things stacked under it (--hud-bottom): it grows with the text size. */
+new ResizeObserver(() => document.documentElement.style.setProperty('--hud-bottom',
+  `${Math.round($('hud').getBoundingClientRect().bottom)}px`)).observe($('hud'));
 $('textSize').addEventListener('input', e => store.set('textSize', setTextSize(e.target.value)));
 let campusIndex = [], chosenMode = store.get('mode') || 'daily', difficultyOptions = [];
 /** The player's home university: what the game opens on (and the daily they play) unless they visit another. */
