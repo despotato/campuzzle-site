@@ -133,6 +133,9 @@
   #compassHint { position: absolute; left: 50%; top: 50%; width: 20px; margin: -10px 0 0 -10px; text-align: center; font-size: calc(11px * var(--ts));
     line-height: 16px; color: var(--ink); background: var(--gold); border: 2px solid var(--ink); }
   #compassHint.hidden { display: none; }
+  #compass.radarOn { cursor: pointer; }
+  #radarCard .card { text-align: center; max-width: 360px; }
+  #radarScreen { display: block; width: 264px; height: 264px; max-width: 70vw; max-height: 70vw; margin: 8px auto; image-rendering: pixelated; }
   #mapCheck:disabled { opacity: .5; }
   @keyframes fill { to { width: 100%; } }
 
@@ -257,6 +260,15 @@
   @keyframes pinDrop { from { transform: translateY(-30px) rotate(-6deg); opacity: 0; } }
   #clueCard .cluePhoto { border: 3px solid var(--paper); margin: 8px 0 2px; }
   .cluePhoto { position: relative; overflow: hidden; }
+  .cluePhoto .zoomLayer { position: absolute; inset: 0; background: inherit; background-size: cover; background-position: center;
+    transform-origin: 0 0; will-change: transform; }
+  #cluePhoto.zoomed { cursor: grab; touch-action: none; }
+  #cluePhoto.zoomed.dragging { cursor: grabbing; }
+  .zoomBar { display: none; gap: 6px; align-items: center; margin: 4px 0; }
+  .zoomBar button { min-width: 2.4em; padding: 2px 8px; }
+  .zoomBar small { opacity: .75; }
+  #clueCard:not(.pinned) .zoomBar { display: flex; }
+  #clueCard.words .zoomBar { display: none !important; }
   /* Google's place card (top-left) could name the street, so the embed sits 80 px higher and that strip is cut off;
      Google's logo, credit and terms along the bottom stay in view. */
   .cluePhoto iframe { position: absolute; left: 0; top: -80px; width: 100%; height: calc(100% + 80px); border: 0; }
@@ -501,6 +513,7 @@
   <span><b id="pickerTitle">Choose a university</b> <span class="note" id="pickerNote">Drag and scroll the map · click a campus to fly there</span></span>
   <span id="campusFind"><input id="campusSearch" type="search" placeholder="Search campuses" autocomplete="off" spellcheck="false"
     aria-label="Search campuses" aria-controls="campusResults" aria-autocomplete="list"><ul id="campusResults" class="panel hidden" role="listbox"></ul></span>
+  <button class="secondary hidden" id="pickerNear" type="button">📍 Nearest to me</button>
   <button class="secondary" id="pickerBack">Back <kbd>Esc</kbd></button>
 </div>
 <section id="title" class="screen">
@@ -534,6 +547,7 @@
   <div class="card panel">
     <h2 id="clueTitle">Photographed inside the zone</h2>
     <div class="cluePhoto" id="cluePhoto" role="img" aria-label="Street photo of a building in the hidden zone"></div>
+    <div id="clueZoom" class="zoomBar"><button class="secondary" id="clueZoomOut" type="button" aria-label="Zoom out of the photo">−</button><button class="secondary" id="clueZoomIn" type="button" aria-label="Zoom into the photo">+</button><button class="secondary" id="clueZoomReset" type="button">Fit</button><small>Scroll or pinch to zoom, drag to look around</small></div>
     <small id="clueCredit"></small>
     <button id="clueSwap" class="link hidden">Photo didn't load? Read a written clue instead</button>
     <p id="clueWords" class="hidden"></p>
@@ -544,6 +558,14 @@
 </section>
 <button id="clueThumb" class="hidden" aria-label="Show the photo of a building in the zone"><span class="cluePhoto" id="clueThumbPhoto"></span><small>Zone photo</small></button>
 
+<section id="radarCard" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="radarTitle" aria-describedby="radarText">
+  <div class="card panel">
+    <h2 id="radarTitle">Radar</h2>
+    <canvas id="radarScreen" width="176" height="176" role="img"></canvas>
+    <p id="radarText" class="note"></p>
+    <div class="buttons"><button id="radarClose">Got it <kbd>Enter</kbd></button></div>
+  </div>
+</section>
 <section id="checkConfirm" class="screen hidden" role="alertdialog" aria-modal="true" aria-labelledby="checkConfirmTitle" aria-describedby="checkConfirmText">
   <div class="card panel">
     <h2 id="checkConfirmTitle">Use a check here?</h2>
@@ -1682,6 +1704,70 @@ function glowTexture(inner, outer) {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+/** The 3D layer's drawing-buffer height in pixels (it renders at the map's low pixel ratio): sizes lamp halos. */
+const VIEW_HEIGHT = { value: 600 };
+const HALO_MIN_PX = 3;   // drawing-buffer pixels: the smallest a lamp's glow gets, however far away
+/** Lamp glows as point sprites: true size up close, at least HALO_MIN_PX across far away (dimmer, so crowds stay calm). */
+function lampHalos(points, z, radius, strength) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(points.flatMap(([x, y]) => [x, y, z]), 3));
+  const material = new THREE.ShaderMaterial({
+    uniforms: { viewH: VIEW_HEIGHT, radius: { value: radius }, minPx: { value: HALO_MIN_PX }, strength: { value: strength } },
+    vertexShader: `uniform float viewH, radius, minPx; varying float vFade;
+      void main() {
+        mat4 m = projectionMatrix * modelViewMatrix;
+        vec4 c0 = m * vec4(position, 1.0), cx = m * vec4(position + vec3(radius, 0.0, 0.0), 1.0), cy = m * vec4(position + vec3(0.0, radius, 0.0), 1.0);
+        vec2 p0 = c0.xy / c0.w;
+        float r = max(length(cx.xy / cx.w - p0), length(cy.xy / cy.w - p0)) * 0.5 * viewH;   // radius in pixels
+        gl_PointSize = max(minPx, 2.0 * r);
+        vFade = clamp(2.0 * r / minPx, 0.45, 1.0);
+        gl_Position = c0;
+      }`,
+    fragmentShader: `uniform float strength; varying float vFade;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        if (d > 1.0) discard;
+        float core = 1.0 - smoothstep(0.0, 0.4, d), glow = (1.0 - d) * (1.0 - d);
+        vec3 colour = mix(vec3(1.0, 0.75, 0.43), vec3(1.0, 0.94, 0.78), core);
+        gl_FragColor = vec4(colour * (0.55 * glow + core) * 0.8 * strength * vFade, 1.0);
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  const halos = new THREE.Points(geometry, material);
+  halos.frustumCulled = false;
+  return halos;
+}
+/**
+ * Where you are and which way you face, at any zoom: a gold ring with a chevron, a constant size on screen and drawn
+ * over buildings (no depth test), so the mascot is easy to find from far up or behind a tower.
+ */
+let meMarker = null;
+const ME_TURN = { value: 0 };   // heading relative to the camera, radians
+function buildMeMarker() {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.5], 3));
+  const marker = new THREE.Points(geometry, new THREE.ShaderMaterial({
+    uniforms: { turn: ME_TURN, size: { value: 22 } },
+    vertexShader: `uniform float size; void main() { gl_PointSize = size; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform float turn;
+      void main() {
+        vec2 p = (gl_PointCoord - 0.5) * 2.0;
+        p.y = -p.y;
+        float d = length(p);
+        vec2 q = vec2(cos(turn) * p.x - sin(turn) * p.y, sin(turn) * p.x + cos(turn) * p.y);   // into the heading's frame
+        // A ring round the mascot and a pointer outside it, the way you face; both with a dark edge.
+        bool pointer = q.y >= 0.68 && abs(q.x) <= 0.3 * (0.98 - q.y) / 0.3;
+        bool pointerEdge = q.y >= 0.6 && abs(q.x) <= 0.42 * (1.0 - q.y) / 0.4;
+        if (pointer || (d > 0.36 && d < 0.56)) gl_FragColor = vec4(1.0, 0.82, 0.25, 1.0);
+        else if (pointerEdge || (d >= 0.56 && d < 0.66) || (d > 0.28 && d <= 0.36)) gl_FragColor = vec4(0.106, 0.122, 0.227, 1.0);
+        else discard;
+      }`,
+    depthTest: false, depthWrite: false, transparent: true,
+  }));
+  marker.frustumCulled = false; marker.renderOrder = 10; marker.visible = false;
+  marker.userData.flat = true;
+  return marker;
+}
 /**
  * Street lamps along campus paths and a light by each named building's door side, for dusk and night: a dark post,
  * a bright head with a halo (the only things that glow, so it reads like selective bloom without a post-process),
@@ -1737,14 +1823,9 @@ function buildLamps(strength) {
   const pools = instanced(poolQuad, pool, lamps, 0.09);
   const doorPools = instanced(new THREE.PlaneGeometry(11, 11), pool, doors, 0.1);
   pools.renderOrder = doorPools.renderOrder = -1;
-  // Halos: two crossed upright quads, so the glow reads from every side.
-  const crossed = new THREE.BufferGeometry(), r = 1.6;
-  crossed.setAttribute('position', new THREE.Float32BufferAttribute([-r, 0, -r, r, 0, -r, r, 0, r, -r, 0, -r, r, 0, r, -r, 0, r,
-    0, -r, -r, 0, r, -r, 0, r, r, 0, -r, -r, 0, r, r, 0, -r, r], 3));
-  crossed.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2));
-  const haloMaterial = additive(glowTexture('rgba(255,240,200,1)', 'rgba(255,190,110,0.45)'), 0.8 * strength);
-  instanced(crossed, haloMaterial, lamps, 4.35);
-  instanced(crossed, haloMaterial, doors, 3.2, 0.8);
+  // Halos: camera-facing glow sprites never smaller than a few screen pixels, so a distant lamp keeps a steady size
+  // through the pixel filter instead of flickering in and out as it falls between the coarse pixels.
+  group.add(lampHalos(lamps, 4.35, 1.6, strength), lampHalos(doors, 3.2, 1.28, strength));
   group.userData.flat = true;
   group.traverse(o => { o.userData.flat = true; });
   return group;
@@ -1791,6 +1872,7 @@ function buildingLayer() {
       this.scene.add(this.avatarShadow);
       this.scene.add(hazePlane());
       if (LOOK.lamps > 0) this.scene.add(buildLamps(LOOK.lamps));
+      this.scene.add(meMarker = buildMeMarker());
       scene3d.layer = this;
       this.renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: false });
       this.renderer.autoClear = false;
@@ -1806,6 +1888,8 @@ function buildingLayer() {
         this.renderer.setPixelRatio(1);
         this.renderer.setSize(canvas.width, canvas.height, false);
       }
+      VIEW_HEIGHT.value = canvas.height;
+      ME_TURN.value = ((game.heading || 0) - this.map.getBearing()) * Math.PI / 180;
       this.aimSun();
       updateStudents(performance.now() / 1000);
       // Camera position in local metres: the eye is where the projection sends w to 0 (clip-space direction 0,0,1,0).
@@ -1982,13 +2066,6 @@ function addGameLayers() {
   map.addSource('pulses', { type: 'geojson', data: fc([]) });
   map.addLayer({ id: 'pulses', type: 'line', source: 'pulses', paint: { 'line-color': ['get', 'color'],
     'line-opacity': ['get', 'o'], 'line-width': ['get', 'w'] } });
-  // The third miss's radar: the quarter of the compass the zone is in (Expedition.directionAfter), not one exact way.
-  map.addSource('radar', { type: 'geojson', data: fc([]) });
-  map.addLayer({ id: 'radar-fill', type: 'fill', source: 'radar', filter: ['==', ['get', 'kind'], 'area'],
-    paint: { 'fill-color': '#ffd23f', 'fill-opacity': 0.24 } });
-  map.addLayer({ id: 'radar-lines', type: 'line', source: 'radar', filter: ['!=', ['get', 'kind'], 'area'],
-    paint: { 'line-color': '#ffd23f', 'line-width': ['match', ['get', 'kind'], 'sweep', 4, 'edge', 3, 2],
-      'line-opacity': ['match', ['get', 'kind'], 'sweep', 0.9, 'edge', 0.8, 0.45] } });
   map.addSource('check-rings', { type: 'geojson', data: fc([]) });
   map.addLayer({ id: 'check-rings', type: 'line', source: 'check-rings', paint: { 'line-color': ['get', 'color'], 'line-width': 4 } });
 
@@ -2537,7 +2614,7 @@ async function doCheck() {
       flashVignette(HEAT_COLORS[b.heat]);
       li.style.color = HEAT_COLORS[b.heat];
       li.textContent = `#${b.number} ${checkHeadline(b)} · ${b.temperature}°C${delta}`;
-      if (b.direction) setCompassHint(b.direction, b.point);
+      if (b.direction) { setCompassHint(b.direction); setTimeout(() => openRadar(b.direction), 900); }
       coachEvent('checked', b);
     }
     $('checks').append(li); $('nochecks').classList.add('hidden');
@@ -2570,6 +2647,7 @@ function toggleMapView(force) {
   game.keys = {};
   $('mapTitle').classList.toggle('hidden', !open);
   map.setLayoutProperty('dots', 'visibility', open ? 'visible' : 'none');
+  if (meMarker) meMarker.visible = !open && !!game.pos && !['title', 'loading', 'done'].includes(game.phase);   // the map has its own dot
   setInteractive(open);
   map.dragRotate.disable();
   $('mapBtn').classList.toggle('hidden', open);
@@ -2601,6 +2679,8 @@ function toggleMapView(force) {
 /** Where you stand: the camera orbits this spot; you move only by travelling with the map. */
 const LOOK_ZOOM = 18;
 function drawAvatar() {
+  const walking = game.pos && !['title', 'loading', 'done'].includes(game.phase);
+  if (meMarker) { meMarker.visible = !!walking && !game.mapView; if (walking) meMarker.geometry.attributes.position.setXYZ(0, ...toLocal(game.pos), 0.5), meMarker.geometry.attributes.position.needsUpdate = true; }
   const lift = game.avatarLift || 0;
   const parts = avatarFeatures(game.pos, game.heading).filter(f => f.properties.color !== '#00000055');
   if (lift) for (const f of parts) { f.properties.base += lift; f.properties.top += lift; }
@@ -2864,7 +2944,7 @@ function onPreviewPin(point) {
   return Math.abs(point.x - pin.x) <= 32 && point.y >= pin.top - 32 && point.y <= pin.foot + 24;
 }
 /**
- * The pin as a 3D object (a dark post, a gold diamond and a pale cap). The direction hint is a radar (setRadar).
+ * The pin as a 3D object (a dark post, a gold diamond and a pale cap).
  */
 function drawPin(lift = 0) {
   const p = game.preview, parts = [];
@@ -3234,6 +3314,7 @@ const clueOf = body => body.cluePhoto ?? clueView(body.clueBuilding ?? null);
 function paintPhoto(el, photo) {
   el.innerHTML = '';
   el.style.backgroundImage = photo.src ? `url("${photo.src}")` : '';
+  if (el.id === 'cluePhoto') { const layer = document.createElement('span'); layer.className = 'zoomLayer'; el.append(layer); resetClueZoom(); }
 }
 /**
  * A Street View embed, locked to its camera angle: a clear shield stops players walking off to read street signs,
@@ -3245,7 +3326,65 @@ function embedView(el, photo) {
   frame.src = photo.embed; frame.loading = 'eager'; frame.title = 'Street View of a building in the zone';
   frame.referrerPolicy = 'strict-origin-when-cross-origin';
   const shield = document.createElement('span'); shield.className = 'shield';
-  el.append(frame, shield);
+  const layer = document.createElement('span'); layer.className = 'zoomLayer'; layer.style.background = 'none';
+  layer.append(frame);
+  el.append(layer, shield);
+  if (el.id === 'cluePhoto') resetClueZoom();
+}
+
+// ---------- zooming the photo clue: the frame stays put, the photo inside it scales and pans ----------
+const clueZoom = { s: 1, x: 0, y: 0 };
+function applyClueZoom() {
+  const el = $('cluePhoto'), layer = el.querySelector('.zoomLayer');
+  const w = el.clientWidth, h = el.clientHeight;
+  clueZoom.s = Math.min(4, Math.max(1, clueZoom.s));
+  clueZoom.x = Math.min(0, Math.max(w * (1 - clueZoom.s), clueZoom.x));   // never show past the photo's edges
+  clueZoom.y = Math.min(0, Math.max(h * (1 - clueZoom.s), clueZoom.y));
+  if (layer) layer.style.transform = `translate(${clueZoom.x}px, ${clueZoom.y}px) scale(${clueZoom.s})`;
+  el.classList.toggle('zoomed', clueZoom.s > 1.01);
+  $('clueZoomOut').disabled = clueZoom.s <= 1.01; $('clueZoomReset').disabled = clueZoom.s <= 1.01; $('clueZoomIn').disabled = clueZoom.s >= 3.99;
+}
+function resetClueZoom() { clueZoom.s = 1; clueZoom.x = 0; clueZoom.y = 0; applyClueZoom(); }
+/** Zooms by `factor` keeping the photo point under (px, py) — frame pixels — where it is. */
+function zoomClueAt(factor, px, py) {
+  const s = Math.min(4, Math.max(1, clueZoom.s * factor)), k = s / clueZoom.s;
+  clueZoom.x = px - (px - clueZoom.x) * k; clueZoom.y = py - (py - clueZoom.y) * k; clueZoom.s = s;
+  applyClueZoom();
+}
+{
+  const el = $('cluePhoto'), pointers = new Map();
+  let pinch = null, dragged = false;
+  const local = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const centre = () => [el.clientWidth / 2, el.clientHeight / 2];
+  el.addEventListener('wheel', e => {
+    if (!clueEnlarged()) return;
+    e.preventDefault();
+    zoomClueAt(Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0025)), ...local(e));
+  }, { passive: false });
+  el.addEventListener('dblclick', e => { if (clueEnlarged()) { e.preventDefault(); clueZoom.s > 1.01 ? resetClueZoom() : zoomClueAt(2, ...local(e)); } });
+  el.addEventListener('pointerdown', e => {
+    if (!clueEnlarged()) return;
+    pointers.set(e.pointerId, local(e)); el.setPointerCapture(e.pointerId); dragged = false;
+    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), s: clueZoom.s }; }
+  });
+  el.addEventListener('pointermove', e => {
+    if (!pointers.has(e.pointerId)) return;
+    const [x, y] = local(e), [px, py] = pointers.get(e.pointerId);
+    pointers.set(e.pointerId, [x, y]);
+    if (pointers.size === 2 && pinch) {
+      const [a, b] = [...pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      zoomClueAt(pinch.s * d / pinch.d / clueZoom.s, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+    } else if (clueZoom.s > 1.01) {
+      clueZoom.x += x - px; clueZoom.y += y - py; applyClueZoom();
+      if (Math.abs(x - px) + Math.abs(y - py) > 1) { dragged = true; el.classList.add('dragging'); }
+    }
+  });
+  const up = e => { pointers.delete(e.pointerId); if (pointers.size < 2) pinch = null; el.classList.remove('dragging'); };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  el.addEventListener('click', e => { if (dragged) { e.stopPropagation(); dragged = false; } }, true);   // a drag is not a click
+  $('clueZoomIn').addEventListener('click', e => { e.stopPropagation(); zoomClueAt(1.5, ...centre()); });
+  $('clueZoomOut').addEventListener('click', e => { e.stopPropagation(); zoomClueAt(1 / 1.5, ...centre()); });
+  $('clueZoomReset').addEventListener('click', e => { e.stopPropagation(); resetClueZoom(); });
 }
 let closeClueCard = () => {};
 /** Resolves true once the frame has loaded, false after `ms` (offline, blocked, or Google not answering). */
@@ -3268,6 +3407,7 @@ function clueMode(words) {
     : "This spot is inside the hidden zone. It isn't the building you're looking for, but find this spot and you've found the zone. The photo stays pinned to the side.";
   $('clueThumb').classList.toggle('icon', text || !!game.cluePhoto?.embed);
   $('clueThumb').classList.toggle('words', text);
+  $('clueCard').classList.toggle('words', text);   // no photo to zoom
   $('clueThumb').querySelector('small').textContent = text ? 'Zone clue' : 'Zone photo';
   game.clueWords = text;
 }
@@ -3293,6 +3433,7 @@ const clueEnlarged = () => !$('clueCard').classList.contains('hidden') && !$('cl
 /** Pinned to the side (desktop), or folded into the corner tab on phones so the map stays usable. */
 function pinClue() {
   if (!game.cluePhoto && !game.clueText) return;
+  resetClueZoom();   // the small pinned photo always shows the whole frame
   $('clueCard').classList.add('pinned');
   $('clueCard').setAttribute('aria-modal', 'false');
   if (game.phase !== 'walk') { hide('clueCard'); hide('clueThumb'); }   // zone found: no longer needed
@@ -3605,7 +3746,7 @@ const TUTORIAL = [
   ['Drop a pin, walk there', 'Click the ground → a pin · click the pin again → walk there',
     "Click the ground to drop a gold pin, then click the pin again (or double-click) to walk there. Clicking somewhere else just moves the pin; dragging to look around never moves you. Each walk counts as the shortest route there. For longer trips, open the map (M) and do the same. Esc (or Menu) pauses: controls, sound, or quit to the main menu."],
   ['Check the temperature', '<kbd>Space</kbd> or Check this spot<br><span style="color:#6f8cff">Cold · Search east from here</span><br><span style="color:#ff9f1c">Warmer · Closer to the zone</span>',
-    "You have 6 checks on Normal (8 on Easy, 4 on Hard). Your third check, if it misses, points the way: a gold radar on the ground covers the quarter of the compass the zone is in, and the compass marks that way. After that each check says warmer (closer to the zone) or colder (farther), and the warmest is starred on the map. A check reaches 15 m around you. Out of checks? Your next check is a final search."],
+    "You have 6 checks on Normal (8 on Easy, 4 on Hard). Each check says warmer (closer to the zone) or colder (farther), and the warmest is starred on the map. If your third check misses, a radar pops up showing which quarter of the compass the zone is in (click the compass to see it again). A check reaches 15 m around you. Out of checks? Your next check is a final search."],
   ['Pick a hint blind', 'EASY ×1 what you can see<br>NORMAL ×1.5 what students know<br>HARD ×2 campus history',
     "In the zone, choose a face-down hint card. Harder hints are worth more. Then click the building you think it is. You get 3 guesses."],
   ['Score out of 1000', 'Route up to 400 (full at 80% efficiency) · guess 250/100/25<br>hint bonus up to +250 · checks saved up to 100',
@@ -3617,7 +3758,7 @@ const TUTORIAL_TOUCH = {
   1: ['Tap the ground → a pin · tap the pin again → walk there',
     "Tap the ground to drop a gold pin, then tap the pin again (or double-tap) to walk there. Tapping somewhere else just moves the pin; dragging and pinching never move you. Each walk counts as the shortest route there. For longer trips, open the map and do the same."],
   2: ['Check this spot<br><span style="color:#6f8cff">Cold · Search east from here</span><br><span style="color:#ff9f1c">Warmer · Closer to the zone</span>',
-    "You have 6 checks on Normal (8 on Easy, 4 on Hard). Your third check, if it misses, points the way: a gold radar on the ground covers the quarter of the compass the zone is in, and the compass marks that way. After that each check says warmer (closer to the zone) or colder (farther), and the warmest is starred on the map. A check reaches 15 m around you. Out of checks? Your next check is a final search."],
+    "You have 6 checks on Normal (8 on Easy, 4 on Hard). Each check says warmer (closer to the zone) or colder (farther), and the warmest is starred on the map. If your third check misses, a radar pops up showing which quarter of the compass the zone is in (click the compass to see it again). A check reaches 15 m around you. Out of checks? Your next check is a final search."],
 };
 let tutorialStep = 0;
 function showTutorial(step) {
@@ -4362,6 +4503,7 @@ function showCanada(mode = 'visit', firstVisit = false) {
     : TOUCH ? 'Drag and pinch the map · tap a campus · your home stays the same'
     : 'Drag and scroll the map · click a campus to fly there · your home stays the same';
   $('pickerBack').classList.toggle('hidden', firstVisit);
+  $('pickerNear').classList.toggle('hidden', !navigator.geolocation);
   $('campusSearch').value = ''; $('campusResults').classList.add('hidden');
   for (const pin of game.campusPins || []) pin.getElement().classList.toggle('home', pin.getElement().dataset.id === homeCampus());
   if (!game.campusPins?.length) toast('MAP NOT READY', 'warm', 'Campus positions did not load. Reload the page (Ctrl/Cmd+Shift+R).');
@@ -4379,6 +4521,22 @@ function showCanada(mode = 'visit', firstVisit = false) {
     return { center: view?.center || [-92, 52], zoom: Math.min(3.4, view?.zoom ?? 3.4), pitch: 0, bearing: 0 };
   };
   glide((duration, again) => map[again ? 'easeTo' : 'flyTo']({ ...canada(), duration, essential: true }), 2600);
+}
+/**
+ * Picks the campus nearest the player, from the browser's location (it asks permission first). Quiet on the first
+ * visit if the player says no or the browser can't tell (the picker stays open); a toast when they asked for it.
+ */
+function pickNearest(quiet = false) {
+  if (!navigator.geolocation) { if (!quiet) toast('NO LOCATION', 'cool', "This browser can't share your location."); return; }
+  navigator.geolocation.getCurrentPosition(({ coords }) => {
+    if (!game.picking) return;   // they already chose
+    const here = [coords.longitude, coords.latitude], km = c => Math.hypot((c.center[0] - here[0]) * Math.cos(here[1] * Math.PI / 180), c.center[1] - here[1]) * 111;
+    const nearest = campusIndex.filter(c => c.center).sort((a, b) => km(a) - km(b))[0];
+    if (!nearest) return;
+    toast('NEAREST CAMPUS', 'warm', `${nearest.short || nearest.name}, about ${Math.max(1, Math.round(km(nearest)))} km away`);
+    pickCampus(nearest.id);
+  }, () => { if (!quiet) toast('NO LOCATION', 'cool', 'Location is off for this site. Pick a campus on the map instead.'); },
+  { maximumAge: 10 * 60 * 1000, timeout: 15000 });
 }
 function closeCanada() {
   if (!game.picking || game.firstPick) return;   // the first visit needs an answer
@@ -4633,7 +4791,7 @@ function restoreDailyRun(run) {
     if (c.finalSearch && !c.zoneFound) continue;
     addCheckMarker(c.point, c.zoneFound ? 'zone' : c.heat, c.number,
       c.zoneFound ? 'ZONE' : `${c.temperature}°`, c.direction, c.zoneFound ? null : c.temperature);
-    if (c.direction && game.phase === 'walk') setCompassHint(c.direction, c.point);
+    if (c.direction && game.phase === 'walk') setCompassHint(c.direction);
     const li = document.createElement('li');
     li.textContent = c.zoneFound ? `#${c.number} IN THE ZONE!`
       : `#${c.number} ${checkHeadline(c)} · ${c.temperature}°C`;
@@ -4696,7 +4854,7 @@ function coachEvent(event, b) {
   else if (event === 'previewed') coach(game.checkCount ? 4 : 2, `${tap} the pin again to walk there. (${tap} somewhere else to move the pin.)`);
   else if (event === 'moved') coach(game.checkCount ? 4 : 3, game.checkCount ? `Now ${check} again: warmer or colder?`
     : `Now ${check}. The temperature says how close you are to the zone.`);
-  else if (event === 'checked' && b.direction) coach(4, `${b.heat[0].toUpperCase() + b.heat.slice(1)}: still far from the zone. Search ${b.direction}: the zone is somewhere in the gold radar from this spot (the gold "${b.direction[0].toUpperCase()}" on the compass shows that way too). Drag to turn that way, drop a pin and walk there.`);
+  else if (event === 'checked' && b.direction) coach(4, `${b.heat[0].toUpperCase() + b.heat.slice(1)}: still far from the zone. The radar says the zone is somewhere ${b.direction} of this spot (the gold "${b.direction[0].toUpperCase()}" on the compass marks it; click the compass to see the radar again). Drag to turn that way, drop a pin and walk there.`);
   else if (event === 'checked') coach(4, b.trend === 'warmer' ? 'Warmer: closer to the zone. Keep going that way, then check again.'
     : 'Colder: farther from the zone. Head back past your warmest check (★) and try another way.');
   else if (event === 'zone') coach(5, 'Zone found! The temperature led you to the zone, not to the building. Now pick a hint card: harder hints score more.');
@@ -4892,38 +5050,63 @@ $('checkConfirmWalk').addEventListener('click', () => { closeCheckConfirm(); if 
 // A focused button would also fire on Space's keyup; the question ignores Space entirely.
 addEventListener('keyup', e => { if (e.code === 'Space' && !$('checkConfirm').classList.contains('hidden')) e.preventDefault(); }, true);
 /**
- * Draws the radar for the third miss: a 90° wedge from the check spot, centred on the compass point (the zone is
- * within 45° of it), reaching a little past the distance the temperature suggests. A sweep line moves across it
- * unless the player prefers reduced motion.
+ * The third miss's direction hint: a radar screen that lights the quarter of the compass the zone is in. It says
+ * nothing about how far, and isn't drawn on the map, so it can't point at a spot. The compass keeps the letter;
+ * clicking the compass shows the radar again.
  */
-let radarTimer = null;
-function setRadar(radar) {
-  clearInterval(radarTimer); radarTimer = null;
-  const source = map?.getSource('radar');
-  if (!source) return;
-  if (!radar) { source.setData(fc([])); return; }
-  const temperature = checkList.find(c => c.point === radar.point)?.temperature;
-  const reach = Math.min(1100, Math.max(220, temperature == null ? 600 : (40 - temperature) * 20 + 140));
-  const arc = (r, from, to, n = 24) => Array.from({ length: n + 1 }, (_, i) => offsetPt(radar.point, from + (to - from) * i / n, r));
-  const lo = radar.bearing - 45, hi = radar.bearing + 45;
-  const line = (kind, coordinates) => ({ type: 'Feature', properties: { kind }, geometry: { type: 'LineString', coordinates } });
-  const still = [
-    { type: 'Feature', properties: { kind: 'area' }, geometry: { type: 'Polygon', coordinates: [[radar.point, ...arc(reach, lo, hi), radar.point]] } },
-    line('edge', [radar.point, offsetPt(radar.point, lo, reach)]), line('edge', [radar.point, offsetPt(radar.point, hi, reach)]),
-    line('edge', arc(reach, lo, hi)), line('ring', arc(reach / 3, lo, hi, 12)), line('ring', arc(reach * 2 / 3, lo, hi, 16))];
-  const draw = angle => source.setData(fc(angle == null ? still : [...still, line('sweep', [radar.point, offsetPt(radar.point, angle, reach)])]));
-  if (calm()) { draw(null); return; }
-  let t = 0;
-  draw(lo);
-  radarTimer = setInterval(() => { t = (t + 1) % 80; const u = t < 40 ? t / 40 : (80 - t) / 40; draw(lo + 90 * u); }, 50);
+const RADAR_WORDS = { north: 'north', east: 'east', south: 'south', west: 'west' };
+let radarFrame = 0;
+function openRadar(direction = game.radarDirection) {
+  if (!direction || !['walk'].includes(game.phase)) return;
+  $('radarText').innerHTML = '';
+  const strong = document.createElement('b'); strong.textContent = RADAR_WORDS[direction].toUpperCase();
+  $('radarText').append('Your check picked up the zone somewhere to the ', strong,
+    '. That\'s a quarter of the compass from where you checked, not how far.');
+  $('radarScreen').setAttribute('aria-label', `Radar showing the ${direction} quarter lit`);
+  show('radarCard'); $('radarClose').focus();
+  const bearing = COMPASS[direction], start = performance.now();
+  cancelAnimationFrame(radarFrame);
+  const tick = now => { drawRadar(bearing, calm() ? null : (now - start) / 1000); if (!$('radarCard').classList.contains('hidden') && !calm()) radarFrame = requestAnimationFrame(tick); };
+  radarFrame = requestAnimationFrame(tick);
 }
-/** The way the third missed check pointed, marked on the compass until the zone is found. */
-function setCompassHint(direction, from) {
+function closeRadar() { cancelAnimationFrame(radarFrame); hide('radarCard'); }
+$('radarClose').addEventListener('click', closeRadar);
+$('compass').addEventListener('click', () => openRadar());
+/** A pixel radar screen: rings, the lit quarter around `bearing`, and a sweep beam with a fading trail. */
+function drawRadar(bearing, seconds) {
+  const c = $('radarScreen'), g = c.getContext('2d'), w = c.width, mid = w / 2, r = mid - 8;
+  const rad = deg => (deg - 90) * Math.PI / 180;   // compass degrees to canvas angle
+  g.clearRect(0, 0, w, w);
+  g.fillStyle = '#0b1a14'; g.beginPath(); g.arc(mid, mid, r + 6, 0, Math.PI * 2); g.fill();
+  g.fillStyle = 'rgba(255,210,63,0.32)'; g.beginPath(); g.moveTo(mid, mid); g.arc(mid, mid, r, rad(bearing - 45), rad(bearing + 45)); g.closePath(); g.fill();
+  if (seconds != null) {
+    const angle = (seconds * 120) % 360;
+    for (let i = 0; i < 24; i++) {   // the beam and its afterglow
+      g.fillStyle = `rgba(76,240,140,${0.28 * (1 - i / 24)})`;
+      g.beginPath(); g.moveTo(mid, mid); g.arc(mid, mid, r, rad(angle - i * 2 - 2), rad(angle - i * 2)); g.closePath(); g.fill();
+    }
+  }
+  g.strokeStyle = 'rgba(76,240,140,0.55)'; g.lineWidth = 2;
+  for (const f of [1, 2 / 3, 1 / 3]) { g.beginPath(); g.arc(mid, mid, r * f, 0, Math.PI * 2); g.stroke(); }
+  for (const a of [0, 90]) { g.beginPath(); g.moveTo(mid + Math.cos(rad(a)) * r, mid + Math.sin(rad(a)) * r); g.lineTo(mid - Math.cos(rad(a)) * r, mid - Math.sin(rad(a)) * r); g.stroke(); }
+  g.strokeStyle = '#ffd23f'; g.lineWidth = 3;
+  for (const a of [bearing - 45, bearing + 45]) { g.beginPath(); g.moveTo(mid, mid); g.lineTo(mid + Math.cos(rad(a)) * r, mid + Math.sin(rad(a)) * r); g.stroke(); }
+  g.fillStyle = '#fff8e7'; g.font = `bold 15px Silkscreen, monospace`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const [l, a] of [['N', 0], ['E', 90], ['S', 180], ['W', 270]]) {
+    g.fillStyle = a === bearing ? '#ffd23f' : 'rgba(255,248,231,0.7)';
+    g.fillText(l, mid + Math.cos(rad(a)) * (r - 14), mid + Math.sin(rad(a)) * (r - 14));
+  }
+  g.fillStyle = '#4cf0d4'; g.fillRect(mid - 3, mid - 3, 6, 6);   // you (where you checked)
+}
+function setCompassHint(direction) {
   game.compassHint = direction ? COMPASS[direction] : null;
-  setRadar(direction && from ? { point: from, bearing: COMPASS[direction] } : null);
+  game.radarDirection = direction || null;
+  if (!direction) closeRadar();
   drawPin();
   $('compassHint').textContent = direction ? direction[0].toUpperCase() : '';
   $('compassHint').classList.toggle('hidden', !direction);
+  $('compass').classList.toggle('radarOn', !!direction);
+  $('compass').title = direction ? 'North · click for the radar' : 'North';
 }
 // ---------- pause menu: resume, sound, controls, quit to the main menu ----------
 const ROUND_PHASES = new Set(['walk', 'zone', 'hint', 'guess']);
@@ -5026,6 +5209,11 @@ function fitBounds(bounds, options) {
 const KEYMAP = { KeyW: 'fwd', KeyS: 'back', KeyA: 'strafeLeft', KeyD: 'strafeRight', KeyQ: 'down', KeyE: 'up',
   ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'tiltUp', ArrowDown: 'tiltDown' };
 addEventListener('keydown', e => {
+  if (!$('radarCard').classList.contains('hidden')) {   // Enter or Escape to close; never a check or a step meanwhile
+    if (['Enter', 'NumpadEnter', 'Escape'].includes(e.code)) { e.preventDefault(); closeRadar(); }
+    else if (e.code === 'Space') e.preventDefault();
+    return;
+  }
   if (!$('checkConfirm').classList.contains('hidden')) {   // buttons, Tab and Enter only: Space did this by accident
     if (e.code === 'Space') e.preventDefault();
     else if (e.code === 'Escape') closeCheckConfirm();
@@ -5145,9 +5333,10 @@ for (const card of document.querySelectorAll('.hintcard')) {
   game.phase = 'title';
   game.orbiting = true;
   $('pickerBack').addEventListener('click', closeCanada);
+  $('pickerNear').addEventListener('click', () => pickNearest());
   loadTraffic();
   // First visit (no campus chosen yet): open on the map of Canada.
-  if (!params.get('campus') && !homeCampus() && campusIndex.length > 6) showCanada('home', true);
+  if (!params.get('campus') && !homeCampus() && campusIndex.length > 6) { showCanada('home', true); pickNearest(true); }
   $('loading').textContent = '';
   setInterval(syncPosition, 150);
   try {   // back from a practice: straight into a real round
