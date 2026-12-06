@@ -203,8 +203,20 @@
   @media (pointer: coarse) { #pauseMenu .keys { display: none; } #pauseMenu .taps { display: grid; } }
   @media (max-width: 640px) { #pauseMenu .card { padding: 20px 20px; } #pauseMenu .pauseRow button { font-size: calc(12px * var(--ts)); padding: 8px 6px; } }
   #settings .card { max-width: 400px; padding: 22px 26px; }
-  #settings .choice { align-items: center; margin-bottom: 12px; }
-  #settings .label { font-size: calc(11px * var(--ts)); opacity: .75; min-width: 56px; }
+  /* Settings: one row per setting, label left, control right, thin rules between. */
+  #settings .setRow { display: grid; grid-template-columns: 88px 1fr; align-items: center; gap: 12px; padding: 12px 0;
+    border-top: 2px solid #fff8e71a; }
+  #settings h2 + .setRow { border-top: 0; }
+  #settings .label { font-size: calc(11px * var(--ts)); opacity: .7; }
+  #settings .setCtl { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+  #settings .inline { display: flex; align-items: center; gap: 10px; flex-direction: row; width: 100%; }
+  #settings .inline input[type=range] { flex: 1; min-width: 0; }
+  #settings .setSub { font-size: calc(9px * var(--ts)); opacity: .6; line-height: 1.4; }
+  #settings .seg button { padding: 7px 12px; }
+  #settings .setCredit { margin: 10px 0 0; font-size: calc(9px * var(--ts)); opacity: .5; text-align: center; }
+  #settings .setDone { display: block; width: 100%; margin-top: 14px; }
+  #settings .setCtl button { white-space: nowrap; }
+  @media (max-width: 420px) { #settings .setRow { grid-template-columns: 64px 1fr; gap: 10px; } #settings .card { padding: 18px 18px; } }
   /* Start and practice: two equal columns. After today's daily, its result gets a full line of its own below. */
   #title .startRow { display: grid; grid-template-columns: 1fr 1fr; }
   #title .startRow button { min-width: 0; white-space: nowrap; }
@@ -793,21 +805,22 @@
 <section id="settings" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
   <div class="card panel">
     <h2 id="settingsTitle">Settings</h2>
-      <div class="choice" id="lookChoice" role="radiogroup" aria-label="Light">
-        <span class="label">Light</span>
-        <button class="secondary" data-look="live" role="radio">Live <small id="liveLook"></small></button>
-        <button class="secondary" data-look="day" role="radio">Day</button>
-        <button class="secondary" data-look="night" role="radio">Night</button>
-      </div>
-      <p class="note" id="weatherNote">Live shows the campus's real time of day and weather; the trees and grass follow the
-        season. <a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a></p>
-      <div class="choice"><label class="label" for="textSize">Text size</label>
-        <input type="range" id="textSize" min="1" max="1.75" step="0.05" value="1"><small id="textSizeValue">100%</small></div>
-      <div class="choice"><span class="label">Your saves</span><button class="secondary" id="saveExport" type="button">Export</button><button class="secondary" id="saveImport" type="button">Import</button><input type="file" id="saveFile" accept="application/json,.json" hidden><small id="saveNote">Rounds, dailies and achievements live in this browser. Export a save file to keep them or move them to another device.</small></div>
-      <div class="choice"><span class="label">Sound</span><button class="secondary soundToggle" data-sfx type="button">🔊 Sound on</button></div>
-      <div id="difficulty" data-value="normal" hidden><select id="difficultySelect" tabindex="-1"></select><small id="difficultyHelp"></small></div>
-      <div class="choice"><span class="label">Home</span><button class="secondary" id="changeHomeBtn" type="button">Change home university</button></div>
-    <div class="buttons"><button id="settingsClose" class="secondary">Close</button></div>
+    <div class="setRow"><span class="label">Light</span>
+      <div class="setCtl"><div class="seg" id="lookChoice" role="radiogroup" aria-label="Light">
+        <button data-look="live" role="radio">Live</button><button data-look="day" role="radio">Day</button><button data-look="night" role="radio">Night</button>
+      </div><small class="setSub" id="liveLook"></small></div></div>
+    <div class="setRow"><label class="label" for="textSize">Text size</label>
+      <div class="setCtl inline"><input type="range" id="textSize" min="1" max="1.75" step="0.05" value="1"><small id="textSizeValue">100%</small></div></div>
+    <div class="setRow"><span class="label">Sound</span>
+      <div class="setCtl"><button class="secondary soundToggle" data-sfx type="button">🔊 Sound on</button></div></div>
+    <div class="setRow"><span class="label">Home</span>
+      <div class="setCtl"><button class="secondary" id="changeHomeBtn" type="button">Change university</button></div></div>
+    <div class="setRow"><span class="label">Saves</span>
+      <div class="setCtl"><div class="inline"><button class="secondary" id="saveExport" type="button">Export</button><button class="secondary" id="saveImport" type="button">Import</button></div>
+        <input type="file" id="saveFile" accept="application/json,.json" hidden><small class="setSub" id="saveNote">Kept in this browser</small></div></div>
+    <div id="difficulty" data-value="normal" hidden><select id="difficultySelect" tabindex="-1"></select><small id="difficultyHelp"></small></div>
+    <p class="setCredit" id="weatherNote">Weather by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a></p>
+    <button id="settingsClose" class="setDone">Done</button>
   </div>
 </section>
 
@@ -2824,23 +2837,25 @@ function buildConstruction() {
   group.userData.cranes = [];
   if (!c) return group;
   const textured = (draw, extra = {}) => withLook(new THREE.MeshBasicMaterial({ map: pixelTexture(draw), side: THREE.DoubleSide, ...extra }));
-  const craneSpots = (c.cranes || []).map(toLocal);
-  const wantCrane = (centre, height) => { if (!craneSpots.some(p => Math.hypot(p[0] - centre[0], p[1] - centre[1]) < 70)) craneSpots.push(centre); };
+  // Only what's inside the clear view: past the campus edge the haze hides the ground but not a crane's top.
+  const reach = campusReach(), inView = p => Math.hypot(p[0] - reach.x, p[1] - reach.y) < reach.r + 120;
+  const craneSpots = (c.cranes || []).map(toLocal).filter(inView).map(p => ({ p, size: Infinity }));   // mapped cranes first
+  const wantCrane = (centre, size) => { if (inView(centre)) craneSpots.push({ p: centre, size }); };
   const fences = [], dirt = [], cages = [], slabs = [];
   for (const site of c.sites || []) {
     const pts = ringLocal(site.outline);
-    if (pts.length < 3) continue;
+    if (pts.length < 3 || !inView(ringCentre(pts))) continue;
     fences.push(ringWalls(pts, 0, 2.4, 0.2));
     dirt.push(flatPolygon(pts, 0.07));
-    if (Math.abs(ringArea(pts)) > 2500) wantCrane(ringCentre(pts), 30);
+    if (Math.abs(ringArea(pts)) > 4000) wantCrane(ringCentre(pts), Math.abs(ringArea(pts)));
   }
   for (const b of c.buildings || []) {
     const pts = ringLocal(b.outline);
-    if (pts.length < 3) continue;
+    if (pts.length < 3 || !inView(ringCentre(pts))) continue;
     const h = Math.max(6, Math.min(80, b.height || 14));
     cages.push(ringWalls(pts, 0, h, 1.0));
     for (let z = 3.2; z < h; z += 3.2) slabs.push(flatPolygon(pts, z));
-    if (h > 12 || Math.abs(ringArea(pts)) > 1500) wantCrane(ringCentre(pts), h);
+    if (h > 12 || Math.abs(ringArea(pts)) > 1500) wantCrane(ringCentre(pts), Math.abs(ringArea(pts)) * 2 + h * 100);   // buildings rising first
   }
   // Textured pieces carry uv, not colours: merged here (mergeGeometries only takes position and colour).
   const mergeTextured = list => {
@@ -2874,6 +2889,7 @@ function buildConstruction() {
   const cones = [], barriers = [];
   for (const line of c.roads || []) {
     const pts = line.map(toLocal), cum = lengthOf(pts), len = cum.at(-1);
+    if (!pts.some(inView)) continue;
     for (let d = 2; d < len && cones.length < 800; d += 5) {
       let k = 1; while (k < cum.length - 1 && cum[k] < d) k++;
       const a = pts[k - 1], b = pts[k], t = (d - cum[k - 1]) / Math.max(1e-6, cum[k] - cum[k - 1]), n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
@@ -2890,7 +2906,12 @@ function buildConstruction() {
   };
   instances(cone, cones);
   instances(barrier, barriers);
-  craneSpots.slice(0, 12).forEach((p, i) => {
+  // At most four cranes, for the biggest projects, never two within 70 m.
+  const cranes = [];
+  for (const { p } of craneSpots.sort((a, b) => b.size - a.size)) {
+    if (cranes.length < 4 && !cranes.some(q => Math.hypot(p[0] - q[0], p[1] - q[1]) < 70)) cranes.push(p);
+  }
+  cranes.forEach((p, i) => {
     const crane = craneAt(p, 42 + (i % 3) * 8, i * 1.7);
     group.add(crane);
     group.userData.cranes.push(crane);
@@ -6287,7 +6308,7 @@ function renderChoices() {
 const lookSetting = () => ['day', 'night'].includes(store.get('look')) ? store.get('look') : 'live';
 function renderLookChoice() {
   for (const b of document.querySelectorAll('#lookChoice button')) b.setAttribute('aria-checked', String(b.dataset.look === lookSetting()));
-  $('liveLook').textContent = '· ' + LOOKS[liveLook(ORIGIN[1], ORIGIN[0])].label.toLowerCase()
+  $('liveLook').textContent = 'Live now: ' + LOOKS[liveLook(ORIGIN[1], ORIGIN[0])].label.toLowerCase()
     + (WEATHER ? ` · ${WEATHER.label}, ${Math.round(WEATHER.temp)}°` : '');
 }
 for (const b of document.querySelectorAll('#lookChoice button, #modeChoice button')) b.dataset.sfx = 'ui-select';
