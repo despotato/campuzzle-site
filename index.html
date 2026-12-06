@@ -1070,12 +1070,28 @@ const PARALLAX_EYE = { value: new THREE.Vector3() };
  * field, so recessed windows, mortar joints and grass tufts shift with the camera like real relief. Geometry must
  * carry 'ptan' (texture u direction) and 'pbit' (texture v direction) in local metres; depth is in texture units.
  */
-function withParallax(material, height, depth, windows = false, glass = false) {
+/**
+ * Facades also take `tiers`: [colour, height] texture pairs for the ground-floor window, the entrance and the parapet.
+ * Wall uv v below 1 is the ground floor (each bay a window or, by a stable hash, an entrance); v from PARAPET_V up
+ * is a parapet; anything else is an upper floor.
+ */
+const PARAPET_V = 500;
+const tierGlsl = () => `
+int tier = 0;
+if (vMapUv.y >= ${PARAPET_V}.0) tier = 3;
+else if (vMapUv.y < 1.0) tier = fract(sin(floor(vMapUv.x) * 91.731 + 7.0) * 43758.5453) < ${GROUND_DOOR_SHARE} ? 2 : 1;`;
+function withParallax(material, height, depth, windows = false, glass = false, tiers = null) {
   material.onBeforeCompile = shader => {
     addLookUniforms(shader);
     shader.uniforms.windowVariety = { value: windows ? 1 : 0 };
     shader.uniforms.glassVariety = { value: glass ? 1 : 0 };
     shader.uniforms.heightMap = { value: height };
+    if (tiers) {
+      ['ground', 'door', 'parapet'].forEach((name, i) => {
+        shader.uniforms[name + 'Map'] = { value: tiers[i][0] };
+        shader.uniforms[name + 'Height'] = { value: tiers[i][1] };
+      });
+    }
     shader.uniforms.parallaxDepth = { value: new THREE.Vector2(depth[0], depth[1]) };
     shader.uniforms.eye = PARALLAX_EYE;
     shader.vertexShader = shader.vertexShader
@@ -1094,32 +1110,48 @@ uniform sampler2D heightMap;
 uniform vec2 parallaxDepth;
 uniform float windowVariety;
 uniform float glassVariety;
+${tiers ? 'uniform sampler2D groundMap, groundHeight, doorMap, doorHeight, parapetMap, parapetHeight;' : ''}
 varying vec3 vViewTS;${LOOK_DECLARE}`)
-      .replace('#include <map_fragment>', `
+      .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>${tiers ? `
+float tierHeight(int t, vec2 uv) {
+  if (t == 1) return texture2D(groundHeight, uv).r;
+  if (t == 2) return texture2D(doorHeight, uv).r;
+  if (t == 3) return texture2D(parapetHeight, uv).r;
+  return texture2D(heightMap, uv).r;
+}` : ''}`)
+      .replace('#include <map_fragment>', `${tiers ? tierGlsl() : 'const int tier = 0;'}
 vec3 viewTS = normalize(vViewTS);
 const int LAYERS = 14;
 vec2 stepUv = viewTS.xy / max(viewTS.z, 0.2) * parallaxDepth / float(LAYERS);
 vec2 puv = vMapUv;
 float layer = 0.0;
-float below = 1.0 - texture2D(heightMap, puv).r;
+float below = 1.0 - ${tiers ? 'tierHeight(tier, puv)' : 'texture2D(heightMap, puv).r'};
 for (int i = 0; i < LAYERS; i++) {
   if (layer >= below) break;
   puv -= stepUv;
   layer += 1.0 / float(LAYERS);
-  below = 1.0 - texture2D(heightMap, puv).r;
+  below = 1.0 - ${tiers ? 'tierHeight(tier, puv)' : 'texture2D(heightMap, puv).r'};
 }
-diffuseColor *= texture2D(map, puv);
+${tiers ? `// every tier sampled outside branches, so mipmap selection stays right at tier edges
+vec4 upperColour = texture2D(map, puv), groundColour = texture2D(groundMap, puv);
+vec4 doorColour = texture2D(doorMap, puv), parapetColour = texture2D(parapetMap, puv);
+diffuseColor *= tier == 1 ? groundColour : tier == 2 ? doorColour : tier == 3 ? parapetColour : upperColour;`
+    : 'diffuseColor *= texture2D(map, puv);'}
 diffuseColor.rgb *= 1.0 - 0.35 * layer;   // deeper relief is a little darker (ambient occlusion)
 float lookGlow = 0.0;   // a lit window at night: drawn warm and bright, untouched by the night tint
-if (windowVariety > 0.5 && below > 0.85) {
+if ((tier == 1 || tier == 2) && below > 0.85) {   // shop windows and entrances: most lit at night
+  float shop = fract(sin(floor(vMapUv.x) * 17.13 + 3.0) * 43758.5453);
+  if (lookNight > 0.5 && shop < 0.6) lookGlow = 0.8;
+} else if (tier == 0 && windowVariety > 0.5 && below > 0.85) {
   // Each window (one per bay and floor) differs: some lit, some with blinds drawn, some dark.
   float cell = fract(sin(dot(floor(vMapUv), vec2(12.9898, 78.233))) * 43758.5453);
   if (lookNight > 0.5) lookGlow = cell < 0.2 ? 1.0 : 0.0;
-  else if (cell < 0.14) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.76, 0.52), 0.5);
-  else if (cell < 0.3) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.7, 0.64), 0.45);
+  // Blinds: a gentle lift towards a muted shade, so on dark glass they read as blinds, not pale stains.
+  else if (cell < 0.14) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.5 + vec3(0.32, 0.28, 0.2), 0.45);
+  else if (cell < 0.3) diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.5 + vec3(0.26, 0.26, 0.25), 0.4);
   else if (cell < 0.45) diffuseColor.rgb *= 0.72;
 }
-if (glassVariety > 0.5 && lookNight > 0.5) {   // glass towers: whole office bays lit
+if (tier == 0 && glassVariety > 0.5 && lookNight > 0.5) {   // glass towers: whole office bays lit
   float bay = fract(sin(dot(floor(vMapUv), vec2(39.346, 11.135))) * 43758.5453);
   if (bay < 0.1) lookGlow = 0.55;
 }
@@ -1127,7 +1159,7 @@ if (glassVariety > 0.5 && lookNight > 0.5) {   // glass towers: whole office bay
       .replace('#include <opaque_fragment>', `outgoingLight *= lookTint;
 outgoingLight = mix(outgoingLight, vec3(1.0, 0.74, 0.4) * (0.62 + 0.3 * diffuseColor.r), lookGlow * 0.85);${LOOK_FRAGMENT}`);
   };
-  material.customProgramCacheKey = () => 'parallax';
+  material.customProgramCacheKey = () => (tiers ? 'parallax-tiers' : 'parallax');
   return material;
 }
 /** Relief depth per facade, in metres. */
@@ -1232,6 +1264,113 @@ const FACADES = {
     px(9, 3, 5, 10, '#263248'); px(9, 3, 5, 1, '#5b4430'); px(10, 4, 2, 3, '#6582ad');
   },
 };
+/**
+ * Street level and roofline. Each facade style belongs to a family and has a palette [wall, joint, trim]. The bottom
+ * floor uses the family's ground tiles: a shop or ground-floor window in most bays and an entrance in some
+ * (GROUND_DOOR_SHARE). A flat roof gets a parapet with a coping in the same palette. Tiles are 16 x 16 pixels like
+ * FACADES: one bay (4 m) by one floor, row 0 at the top.
+ */
+const FACADE_FAMILY = { brick: 'masonry', brickDark: 'masonry', brickTan: 'masonry', residence: 'masonry',
+  stone: 'stone', gothic: 'stone', sandstone: 'stone', glass: 'glazed', glassGreen: 'glazed', tower: 'glazed',
+  metal: 'glazed', concrete: 'concrete', brutalist: 'concrete', siding: 'house', timber: 'house' };
+const FACADE_PALETTE = { brick: ['#b4634a', '#93503b', '#d9c7a5'], brickDark: ['#7e3b2c', '#63291e', '#d8ccb4'],
+  brickTan: ['#c9a46c', '#ad8a55', '#e8e2d2'], residence: ['#cfc3ae', '#a59a88', '#e8e0d0'],
+  stone: ['#d6c29a', '#bba77f', '#efe3c4'], gothic: ['#b9b2a3', '#a39b8b', '#d4cdbe'],
+  sandstone: ['#d8b27a', '#c09862', '#e9c993'], glass: ['#58778d', '#3b5468', '#c9d2d8'],
+  glassGreen: ['#55716a', '#3f5751', '#c9d2d8'], tower: ['#36506e', '#1d2b3d', '#c9d2d8'],
+  metal: ['#bfc2c4', '#a9adb1', '#e4e6e8'], concrete: ['#bdb6a8', '#a39c8f', '#d6d0c4'],
+  brutalist: ['#9e9a90', '#8a867c', '#b3afa5'], siding: ['#dcd4c2', '#c4bba6', '#f4efe4'],
+  timber: ['#8b6c4f', '#765a40', '#d9d2c2'] };
+const GROUND_DOOR_SHARE = 0.28;
+/** Brick courses or stone joints across a whole tile. */
+function wallJoints(px, wall, joint, family) {
+  px(0, 0, 16, 16, wall);
+  if (family === 'stone') {
+    for (let y = 0; y < 16; y += 3) { px(0, y, 16, 1, joint); for (let x = (y / 3) % 2 ? 0 : 3; x < 16; x += 6) px(x, y, 1, 3, joint); }
+  } else if (family === 'house') {
+    for (let y = 1; y < 16; y += 2) px(0, y, 16, 1, joint);
+  } else if (family === 'masonry') {
+    for (let y = 1; y < 16; y += 3) { px(0, y, 16, 1, joint); for (let x = (y % 2) * 3; x < 16; x += 6) px(x, y - 1, 1, 1, joint); }
+  } else if (family === 'concrete') {
+    for (let x = 0; x < 16; x += 8) px(x, 0, 1, 16, joint);
+  }
+}
+/** The ground-floor window bay of a facade style. */
+function groundWindowTile(style) {
+  const [wall, joint, trim] = FACADE_PALETTE[style], family = FACADE_FAMILY[style];
+  return px => {
+    if (family === 'glazed') {   // a storefront: sign band, full-height glass, mullions, kick plate
+      px(0, 0, 16, 16, '#2b3f52');
+      px(0, 0, 16, 2, joint); px(0, 2, 16, 1, trim);
+      px(0, 6, 16, 1, joint); for (const x of [0, 8, 15]) px(x, 2, 1, 14, joint);
+      px(2, 8, 3, 4, '#4f6c86'); px(10, 3, 3, 2, '#7d9ab4'); px(11, 9, 2, 1, '#b9cfe0');
+      px(0, 14, 16, 2, '#3a3f47');
+      return;
+    }
+    wallJoints(px, wall, joint, family);
+    if (family === 'concrete') {   // columns with recessed dark glazing behind
+      px(2, 2, 12, 14, '#2a2f38'); px(2, 2, 12, 1, '#6e6a62'); px(8, 3, 1, 13, '#555a63');
+      px(3, 4, 3, 3, '#4b5b70'); px(10, 8, 2, 2, '#4b5b70');
+      return;
+    }
+    if (family === 'stone') {   // arched window on a rusticated base
+      px(4, 4, 8, 9, '#2f2c40'); px(5, 3, 6, 1, '#2f2c40'); px(6, 2, 4, 1, '#2f2c40'); px(7, 1, 2, 1, trim);
+      px(7, 4, 2, 9, '#4a4766'); px(8, 3, 1, 10, trim); px(5, 5, 2, 3, '#6a6690');
+      px(3, 13, 10, 1, trim); px(0, 14, 16, 2, joint);
+      return;
+    }
+    if (family === 'house') {   // a plain sash window over a foundation
+      px(4, 3, 8, 9, trim); px(5, 4, 6, 7, '#2b3550'); px(5, 4, 2, 2, '#6f87b0'); px(8, 4, 1, 7, trim);
+      px(0, 14, 16, 2, '#8f8a80');
+      return;
+    }
+    // masonry: a wide ground-floor window with a stone lintel, sill and plinth
+    px(2, 2, 12, 1, trim); px(2, 3, 12, 9, trim);
+    px(3, 4, 10, 8, '#26324c'); px(3, 4, 3, 2, '#5f78ab'); px(8, 4, 1, 8, trim); px(10, 9, 2, 1, '#41557d');
+    px(2, 12, 12, 1, trim); px(0, 14, 16, 2, '#9c958a'); px(0, 14, 16, 1, '#b5aea2');
+  };
+}
+/** The entrance bay of a facade style. */
+function groundDoorTile(style) {
+  const [wall, joint, trim] = FACADE_PALETTE[style], family = FACADE_FAMILY[style];
+  return px => {
+    if (family === 'glazed' || family === 'concrete') {   // glass double doors under a canopy
+      if (family === 'glazed') { px(0, 0, 16, 16, '#2b3f52'); px(0, 0, 16, 2, joint); } else wallJoints(px, wall, joint, family);
+      px(1, 3, 14, 13, '#2a3646'); px(0, 2, 16, 2, '#4a4f58'); px(0, 4, 16, 1, '#23272e');      // canopy and its shadow
+      px(4, 6, 8, 10, joint); px(5, 7, 3, 9, '#4f6f86'); px(8, 7, 3, 9, '#4f6f86');
+      px(7, 10, 1, 2, trim); px(8, 10, 1, 2, trim); px(5, 7, 1, 3, '#86a2ba');
+      px(3, 15, 10, 1, '#9b968c');
+      return;
+    }
+    wallJoints(px, wall, joint, family);
+    if (family === 'house') {   // a front door with a light, over steps
+      px(5, 3, 6, 11, trim); px(6, 4, 4, 10, '#6b2f2a'); px(6, 4, 4, 1, '#88a2c2'); px(7, 6, 2, 3, '#5a2622');
+      px(9, 9, 1, 1, '#d8b04a'); px(11, 4, 1, 1, '#f2d27a');
+      px(4, 14, 8, 1, '#a39d93'); px(3, 15, 10, 1, '#8f8a80');
+      return;
+    }
+    if (family === 'stone') {   // an arched doorway with a keystone and steps
+      px(5, 4, 6, 11, '#3b2a20'); px(6, 3, 4, 1, '#3b2a20'); px(7, 2, 2, 1, '#3b2a20'); px(7, 1, 2, 1, trim);
+      px(8, 4, 1, 11, '#2a1d16'); px(6, 6, 2, 3, '#4a3628'); px(9, 6, 1, 3, '#4a3628'); px(7, 9, 1, 1, '#d8b04a');
+      px(4, 15, 8, 1, trim); px(3, 14, 1, 2, joint); px(12, 14, 1, 2, joint);
+      return;
+    }
+    // masonry: a panelled door with a fanlight, stone surround and a step
+    px(4, 1, 8, 15, trim); px(5, 2, 6, 2, '#5f78ab'); px(8, 2, 1, 2, trim);
+    px(5, 4, 6, 11, '#4a2f22'); px(6, 5, 1, 4, '#3a2419'); px(9, 5, 1, 4, '#3a2419'); px(6, 10, 4, 1, '#3a2419');
+    px(9, 9, 1, 1, '#d8b04a'); px(3, 15, 10, 1, '#a8a29a');
+  };
+}
+/** A parapet: wall with a coping on top and a drip shadow beneath it (stretched over the parapet's height). */
+function parapetTile(style) {
+  const [wall, joint, trim] = FACADE_PALETTE[style], family = FACADE_FAMILY[style];
+  return px => {
+    if (family === 'glazed') { px(0, 0, 16, 16, joint); for (const x of [0, 8]) px(x, 0, 1, 16, '#1d2b3d'); }
+    else wallJoints(px, wall, joint, family);
+    px(0, 0, 16, 4, trim); px(0, 4, 16, 1, joint);
+    if (family === 'stone') { px(0, 12, 16, 2, trim); px(0, 14, 16, 1, joint); }   // a cornice below
+  };
+}
 /** Facade relief depth, in metres, per facade style. */
 const FACADE_RELIEF = { brick: 0.32, stone: 0.4, glass: 0.12, concrete: 0.3, brickDark: 0.34, brickTan: 0.3, residence: 0.45,
   gothic: 0.5, sandstone: 0.38, glassGreen: 0.12, tower: 0.1, brutalist: 0.6, metal: 0.18, siding: 0.12, timber: 0.2 };
@@ -1445,6 +1584,59 @@ function roofFor(facade, b) {
   }
 }
 
+/**
+ * What sits on a big flat roof: a stair and elevator penthouse on taller buildings (in the wall palette, darker) and
+ * a few grey air-handling units with fans, lined up with the building's longest side. Spots are tried on a grid
+ * across the roof and kept only if the whole unit, with 1.5 m to spare, is on the roof (not over a courtyard).
+ */
+function addRooftop(b, style, top, out) {
+  const area = footprintArea(b);
+  if (area < 300 || b.outline.length !== 1) return;
+  const rings = b.outline[0].map(ring => ring.map(toLocal)), outer = rings[0];
+  let best = 0, angle = 0;
+  for (let i = 0; i < outer.length - 1; i++) {
+    const dx = outer[i + 1][0] - outer[i][0], dy = outer[i + 1][1] - outer[i][1], l = Math.hypot(dx, dy);
+    if (l > best) { best = l; angle = Math.atan2(dy, dx); }
+  }
+  const ux = Math.cos(angle), uy = Math.sin(angle), vx = -uy, vy = ux;
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (const [x, y] of outer) {
+    const u = x * ux + y * uy, v = x * vx + y * vy;
+    u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+  }
+  const onRoof = p => inRing(outer, p) && !rings.slice(1).some(hole => inRing(hole, p));
+  const fits = (u, v, w, d) => [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 0]].every(([su, sv]) => {
+    const cu = u + su * (w / 2 + 1.5), cv = v + sv * (d / 2 + 1.5);
+    return onRoof([cu * ux + cv * vx, cu * uy + cv * vy]);
+  });
+  const units = [];
+  if (b.height > 18 && area > 700) units.push([7, 5, 3.2, new THREE.Color(FACADE_PALETTE[style][1]).multiplyScalar(0.85)]);
+  const count = Math.min(5, 1 + Math.floor(area / 900));
+  for (let i = 0; i < count; i++) units.push([2.6 + (i % 2) * 1.2, 1.8, 1.4, new THREE.Color('#a4a8ac')]);
+  const spots = [];
+  for (let u = u0 + 4; u < u1 - 4; u += 6) for (let v = v0 + 4; v < v1 - 4; v += 6) spots.push([u, v]);
+  // A stable shuffle, so each building's roof looks the same every time.
+  const seed = k => Math.abs(Math.sin(b.id * 31.7 + k * 12.9898) * 43758.5453) % 1;
+  spots.sort((p, q) => seed(p[0] * 3 + p[1]) - seed(q[0] * 3 + q[1]));
+  const taken = [];
+  for (const [w, d, h, colour] of units) {
+    const spot = spots.find(([u, v]) => fits(u, v, w, d)
+      && taken.every(([tu, tv, tw, td]) => Math.abs(u - tu) > (w + tw) / 2 + 1 || Math.abs(v - tv) > (d + td) / 2 + 1));
+    if (!spot) continue;
+    taken.push([spot[0], spot[1], w, d]);
+    const x = spot[0] * ux + spot[1] * vx, y = spot[0] * uy + spot[1] * vy;
+    const place = g => { g.rotateZ(angle); g.translate(x, y, top); out.push(g); };
+    place(shadedBox(w, d, h, 0, 0, 0, '#' + colour.getHexString()));
+    if (h < 3) {   // an air handler: a fan on top and a grille
+      place(shadedBox(0.9, 0.9, 0.12, w / 4, 0, h, '#4d5156'));
+      place(shadedBox(w * 0.7, 0.05, h * 0.5, 0, -d / 2 - 0.02, h * 0.25, '#6f7378'));
+    } else {   // a penthouse: a door and a roof slab
+      place(shadedBox(1, 0.06, 2.1, -w / 4, -d / 2 - 0.03, 0, '#3d3a36'));
+      place(shadedBox(w + 0.3, d + 0.3, 0.25, 0, 0, h, FACADE_PALETTE[style][2]));
+    }
+  }
+}
+
 const scene3d = { ranges: new Map(), geometries: {}, roofGeometries: {} };
 let ORIGIN = [-79.3955, 43.6629];
 const toLocal = ([lon, lat]) => [(lon - ORIGIN[0]) * M_LON, (lat - ORIGIN[1]) * M_LAT];
@@ -1453,17 +1645,22 @@ const toLocal = ([lon, lat]) => [(lon - ORIGIN[0]) * M_LON, (lat - ORIGIN[1]) * 
 function buildMeshes() {
   const walls = Object.fromEntries(FACADE_TYPES.map(m => [m, { pos: [], uv: [], shade: [], tan: [], bit: [] }]));
   const roofSets = Object.fromEntries(ROOF_TYPES.map(r => [r, { pos: [], uv: [], shade: [], tan: [], bit: [] }]));
+  const rooftop = [];   // penthouses and rooftop units, as shaded boxes
   for (const b of pack.buildings) {
     if (b.flat) continue;
     const m = facadeFor(b);
     // Overlapping OSM building parts often share a height; a few centimetres' stagger stops their roofs z-fighting.
-    const base = b.minHeight, fullTop = Math.max(b.height, base + 1) + (b.id % 5) * 0.04;
+    // A part starting a little above the ground (OSM min_height under RAISED) would float: it goes down to the ground.
+    const base = b.minHeight < RAISED ? 0 : b.minHeight, fullTop = Math.max(b.height, base + 1) + (b.id % 5) * 0.04;
     let roofType = roofFor(m, b);
     // Small houses get a real pitched (gable) roof; a footprint that isn't roughly rectangular keeps a flat one.
     const gable = roofType === 'shingles' ? gablePlan(b, base, fullTop) : null;
     if (roofType === 'shingles' && !gable) roofType = 'gravel';
     const roofs = roofSets[roofType], tile = ROOFS[roofType][1];
     const top = gable ? gable.wallTop : fullTop;
+    // Flat roofs on anything bigger than a shed have a parapet (taller on towers); skybridges don't.
+    const parapet = !gable && base < RAISED && top - base >= 5 ? (top > 30 ? 1.2 : 0.9) : 0;
+    if (parapet) addRooftop(b, m, top, rooftop);
     // No two buildings quite alike: a slight brightness and warm/cool drift, or OSM's own colour when mapped.
     const jitter = buildingTint(b, b.wallColour), roofJitter = buildingTint(b, b.roofColour);
     const w = walls[m], wallStart = w.pos.length / 3, roofStart = roofs.pos.length / 3;
@@ -1488,6 +1685,14 @@ function buildMeshes() {
           // Grime: walls darken towards the ground (bottom vertices), so facades don't look freshly printed.
           for (const g of [0.84, 0.84, 1, 0.84, 1, 1]) {
             w.shade.push(light * g * jitter[0], light * g * jitter[1], light * g * jitter[2]);
+            w.tan.push((bx - ax) / len, (by - ay) / len, 0); w.bit.push(0, 0, 1);
+          }
+          if (!parapet) continue;
+          const pz = top + parapet, p0 = PARAPET_V, p1 = PARAPET_V + 1;   // the parapet tile, stretched to fit
+          w.pos.push(ax, ay, top, bx, by, top, bx, by, pz, ax, ay, top, bx, by, pz, ax, ay, pz);
+          w.uv.push(u0, p0, u1, p0, u1, p1, u0, p0, u1, p1, u0, p1);
+          for (let k = 0; k < 6; k++) {
+            w.shade.push(light * jitter[0], light * jitter[1], light * jitter[2]);
             w.tan.push((bx - ax) / len, (by - ay) / len, 0); w.bit.push(0, 0, 1);
           }
         }
@@ -1525,10 +1730,12 @@ function buildMeshes() {
   for (const m of FACADE_TYPES) {
     if (!walls[m].pos.length) continue;
     const geometry = scene3d.geometries[m] = toGeometry(walls[m]);
+    const tiers = [groundWindowTile(m), groundDoorTile(m), parapetTile(m)].map(draw => [pixelTexture(draw), heightTexture(draw)]);
     group.add(new THREE.Mesh(geometry, withParallax(new THREE.MeshBasicMaterial({ map: pixelTexture(FACADES[m]), vertexColors: true,
       side: THREE.DoubleSide }), heightTexture(FACADES[m], RAISED_FRAMES.has(m)), [FACADE_RELIEF[m] / BAY, FACADE_RELIEF[m] / FLOOR],
-      !RAISED_FRAMES.has(m), RAISED_FRAMES.has(m))));
+      !RAISED_FRAMES.has(m), RAISED_FRAMES.has(m), tiers)));
   }
+  if (rooftop.length) group.add(new THREE.Mesh(mergeGeometries(rooftop), withLook(new THREE.MeshBasicMaterial({ vertexColors: true }))));
   for (const r of ROOF_TYPES) {
     if (!roofSets[r].pos.length) continue;
     const [draw, tile, relief, raised] = ROOFS[r];
@@ -1840,7 +2047,7 @@ function setAvatarFade(cameraMetres) {
   if (fade === AVATAR_FADE.value) return;
   AVATAR_FADE.value = fade;
   OUTLINE_FADE.value = fade ** 3;
-  if (avatarOnTop) { avatarOnTop.opacity = fade; avatarOnTop.transparent = fade < 1; avatarOnTop.needsUpdate = true; }
+  if (avatarOnTop) avatarOnTop.opacity = fade;
   if (map.getLayer('avatar')) map.setPaintProperty('avatar', 'fill-extrusion-opacity', fade);
 }
 const VIEW_WIDTH = { value: 800 };
@@ -2824,8 +3031,9 @@ function drawAvatarOutline(parts) {
   if (!layer.avatarOutline) { layer.avatarOutline = new THREE.Group(); layer.avatarOutline.userData.flat = true; layer.scene.add(layer.avatarOutline); }
   const group = layer.avatarOutline;
   outlineMaterials ||= OUTLINE_PASSES.map(([w, c]) => outlineMaterial(w, c));
+  // Transparent like the border passes, so renderOrder draws the body after (over) its border.
   avatarOnTop ||= new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false,
-    transparent: AVATAR_FADE.value < 1, opacity: AVATAR_FADE.value });
+    transparent: true, opacity: AVATAR_FADE.value });
   for (const old of [...group.children]) { old.geometry.dispose(); group.remove(old); }
   group.visible = !!game.pos && !game.mapView && !['title', 'loading', 'done'].includes(game.phase);
   if (!group.visible) return;
