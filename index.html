@@ -1387,8 +1387,26 @@ const FACADE_TYPES = Object.keys(FACADE_RELIEF);
  * Chooses one of the facade styles for a building from what the pack knows (material, height, category, year
  * built), with a stable per-building variation so neighbours of the same material don't all look alike.
  */
+/**
+ * The wall material a mapped colour implies, when no material is mapped: pale or sandy is stone, red or brown is
+ * brick, blue to green is glass; null when the colour doesn't say.
+ */
+function materialFromColour(colour) {
+  if (!colour) return null;
+  let hsl;
+  try { hsl = new THREE.Color(colour).getHSL({}, THREE.SRGBColorSpace); } catch (e) { return null; }
+  const hue = hsl.h * 360;
+  if (hsl.l > 0.55 && (hsl.s < 0.6 || (hue > 20 && hue < 60))) return 'stone';
+  if ((hue < 30 || hue > 340) && hsl.s > 0.2 && hsl.l < 0.6) return 'brick';
+  if (hue >= 150 && hue <= 260 && hsl.s > 0.15) return 'glass';
+  return null;
+}
 function facadeFor(b) {
-  const r = (Math.sin(b.id * 12.9898) * 43758.5453) % 1, h = r < 0 ? r + 1 : r;
+  const seed = b.tintId ?? b.id;   // a building's parts share one facade style
+  const r = (Math.sin(seed * 12.9898) * 43758.5453) % 1, h = r < 0 ? r + 1 : r;
+  if (!b.wallMaterial && materialFromColour(b.wallColour) && materialFromColour(b.wallColour) !== b.material) {
+    return facadeFor({ ...b, material: materialFromColour(b.wallColour), wallColour: null });
+  }
   const old = (b.built && b.built < 1935) || b.formerName;
   const civic = ['College', 'Library', 'Campus life'].includes(b.category);
   const house = b.height < 12 && footprintArea(b) < 450;
@@ -1537,19 +1555,190 @@ function addGable(g, roofs, tile, roofTint, walls, wallTint) {
   }
 }
 
+// ---------- real building shapes (OSM Simple 3D Buildings, from the pack's "parts") ----------
+/**
+ * What the 3D scene draws: each pack building, except those mostly covered by mapped parts (pack.partsReplace), which
+ * are drawn as their parts instead: towers, wings, domes, pitched roofs and setbacks at their real heights. A part
+ * takes its host building's facts (age, material) where it maps none of its own, and shares its colour drift.
+ */
+function buildingsToDraw() {
+  const replaced = new Set(pack.partsReplace || []), solid = pack.buildings.filter(b => !b.flat);
+  const boxes = solid.map(b => {
+    let w = Infinity, e = -Infinity, so = Infinity, n = -Infinity;
+    for (const [lon, lat] of b.outline.flatMap(poly => poly[0])) {
+      w = Math.min(w, lon); e = Math.max(e, lon); so = Math.min(so, lat); n = Math.max(n, lat);
+    }
+    return { b, w, e, s: so, n };
+  });
+  const hostOf = p => {
+    const ring = p.outline[0][0], at = [ring.reduce((t, q) => t + q[0], 0) / ring.length, ring.reduce((t, q) => t + q[1], 0) / ring.length];
+    for (const probe of [at, ...ring]) {
+      const hit = boxes.find(x => probe[0] >= x.w && probe[0] <= x.e && probe[1] >= x.s && probe[1] <= x.n
+        && x.b.outline.some(poly => inRing(poly[0], probe)));
+      if (hit) return hit.b;
+    }
+    return null;
+  };
+  const list = pack.buildings.filter(b => !replaced.has(b.id));
+  (pack.parts || []).forEach((p, i) => {
+    const host = hostOf(p);
+    if (!host) return;
+    list.push({ ...p, id: 100000 + i, part: true, host: host.id, tintId: host.id, name: host.name, built: host.built,
+      formerName: host.formerName, category: host.category, material: host.material,
+      wallMaterial: p.wallMaterial ?? host.wallMaterial, roofMaterial: p.roofMaterial ?? host.roofMaterial,
+      wallColour: p.wallColour ?? host.wallColour, roofColour: p.roofColour ?? host.roofColour });
+  });
+  return list;
+}
+
+/** A footprint's long-axis frame: unit axes u (along the longest edge, or across it) and v, and its extent in each. */
+function footprintFrame(pts, across = false) {
+  let best = 0, angle = 0;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const dx = pts[i + 1][0] - pts[i][0], dy = pts[i + 1][1] - pts[i][1], l = Math.hypot(dx, dy);
+    if (l > best) { best = l; angle = Math.atan2(dy, dx); }
+  }
+  const frame = a => {
+    const ux = Math.cos(a), uy = Math.sin(a), vx = -uy, vy = ux;
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const [x, y] of pts) {
+      const u = x * ux + y * uy, v = x * vx + y * vy;
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+    return { ux, uy, vx, vy, u0, u1, v0, v1 };
+  };
+  let f = frame(angle);
+  if ((f.u1 - f.u0 < f.v1 - f.v0) !== across) f = frame(angle + Math.PI / 2);
+  return f;
+}
+
+/** Pushes roof triangles (flat list of [x, y, z]) with texture laid along each face's slope and lit by the sun. */
+function pushRoofFaces(tris, roofs, tile, tint) {
+  for (let i = 0; i < tris.length; i += 3) {
+    const [a, b, c] = [tris[i], tris[i + 1], tris[i + 2]];
+    const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+    const nl = Math.hypot(...n) || 1;
+    n = n.map(v => v / nl * (n[2] < 0 ? -1 : 1));
+    // u runs level along the face (like shingle rows), v up the slope; a flat face uses x and y.
+    let t = [-n[1], n[0], 0];
+    const tl = Math.hypot(t[0], t[1]);
+    t = tl < 1e-3 ? [1, 0, 0] : [t[0] / tl, t[1] / tl, 0];
+    const bt = [n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]];
+    const light = LOOK.roof * (0.8 + 0.28 * Math.max(0, n[0] * SUN[0] + n[1] * SUN[1]) + 0.1 * n[2]);
+    for (const p of [a, b, c]) {
+      roofs.pos.push(...p);
+      roofs.uv.push((p[0] * t[0] + p[1] * t[1]) / tile, (p[0] * bt[0] + p[1] * bt[1] + p[2] * bt[2]) / tile);
+      roofs.shade.push(tint[0] * light, tint[1] * light, tint[2] * light);
+      roofs.tan.push(...t); roofs.bit.push(...bt);
+    }
+  }
+}
+
+/** Triangulates a ring (local metres, not closed) at heights z(x, y): a list of [x, y, z]. */
+function capTriangles(ring, z) {
+  const faces = THREE.ShapeUtils.triangulateShape(ring.map(([x, y]) => new THREE.Vector2(x, y)), []);
+  return faces.flatMap(f => f.map(i => [ring[i][0], ring[i][1], z(ring[i][0], ring[i][1])]));
+}
+
+/**
+ * The roof a part maps (roof:shape, roof:height, roof:direction, roof:orientation), or null to keep it flat. Returns
+ * where its walls stop (`wallTop`, or `wallTopAt` per corner for a sloping skillion) and `build` to add the roof.
+ */
+function roofPlan(b, base, top) {
+  if (b.outline.length !== 1 || b.outline[0].length !== 1) return null;   // one ring, no courtyard
+  const closed = b.outline[0][0].map(toLocal), ring = closed.slice(0, -1);
+  if (ring.length < 3) return null;
+  const shape = b.roofShape, f = footprintFrame(closed, b.roofOrientation === 'across');
+  const length = f.u1 - f.u0, width = f.v1 - f.v0;
+  if (width < 1.5) return null;
+  let cx = 0, cy = 0, a2 = 0;   // area centroid
+  for (let i = 0; i < ring.length; i++) {
+    const [x0, y0] = ring[i], [x1, y1] = ring[(i + 1) % ring.length], k = x0 * y1 - x1 * y0;
+    a2 += k; cx += (x0 + x1) * k; cy += (y0 + y1) * k;
+  }
+  if (Math.abs(a2) < 1e-6) return null;
+  cx /= 3 * a2; cy /= 3 * a2;
+  const area = Math.abs(a2) / 2, rectangular = area / (length * width) > 0.8;
+  const round = ['dome', 'round', 'onion'].includes(shape);
+  const guess = round ? width * 0.45 : shape === 'pyramidal' || shape === 'cone' ? Math.min(12, width * 0.5)
+    : shape === 'skillion' ? Math.min(3, width * 0.2) : shape === 'mansard' ? Math.min(4, width * 0.25)
+    : Math.min(5, Math.max(1.2, width * 0.35));
+  const rise = Math.min(b.roofHeight ?? guess, top - base - 1);
+  if (rise < 0.3) return null;
+  const wallTop = top - rise, flatTop = () => wallTop;
+  const P = (u, v, z) => [u * f.ux + v * f.vx, u * f.uy + v * f.vy, z];
+  // The footprint shrunk towards its centre, at a height: stacked, these make domes, spires and mansards.
+  const taper = stations => (roofs, tile, tint) => {
+    const at = (p, sc) => [cx + (p[0] - cx) * sc, cy + (p[1] - cy) * sc];
+    const tris = [];
+    for (let k = 0; k < stations.length - 1; k++) {
+      const [s0, z0] = stations[k], [s1, z1] = stations[k + 1];
+      for (let i = 0; i < ring.length; i++) {
+        const p = ring[i], q = ring[(i + 1) % ring.length];
+        const a = [...at(p, s0), z0], bq = [...at(q, s0), z0], c = [...at(q, s1), z1], d = [...at(p, s1), z1];
+        tris.push(a, bq, c);
+        if (s1 > 0) tris.push(a, c, d);
+      }
+    }
+    const [sl, zl] = stations.at(-1);
+    if (sl > 0) tris.push(...capTriangles(ring.map(p => at(p, sl)), () => zl));
+    pushRoofFaces(tris, roofs, tile, tint);
+  };
+  const plan = (build, wallTopAt = flatTop) => ({ wallTop, wallTopAt, build, round });
+  switch (shape) {
+    case 'gabled': case 'half-hipped': case 'gambrel': case 'saltbox': {
+      if (!rectangular) return plan(taper([[1, wallTop], [0.25, top]]));
+      const g = { ...f, wallTop, ridge: top, vm: (f.v0 + f.v1) / 2 };
+      return plan((roofs, tile, tint, walls, wallTint) => addGable(g, roofs, tile, tint, walls, wallTint));
+    }
+    case 'hipped': {
+      if (!rectangular) return plan(taper([[1, wallTop], [0.25, top]]));
+      const half = width / 2, vm = (f.v0 + f.v1) / 2, ra = f.u0 + Math.min(half, length / 2), rb = f.u1 - Math.min(half, length / 2);
+      const c = [P(f.u0, f.v0, wallTop), P(f.u1, f.v0, wallTop), P(f.u1, f.v1, wallTop), P(f.u0, f.v1, wallTop)];
+      const r0 = P(ra, vm, top), r1 = P(rb, vm, top);
+      return plan((roofs, tile, tint) => pushRoofFaces([c[0], c[1], r1, c[0], r1, r0, c[2], c[3], r0, c[2], r0, r1,
+        c[1], c[2], r1, c[3], c[0], r0], roofs, tile, tint));
+    }
+    case 'skillion': {
+      const dir = (b.roofDirection ?? Math.atan2(f.vx, f.vy) * 180 / Math.PI) * Math.PI / 180;
+      const dx = Math.sin(dir), dy = Math.cos(dir);   // the way the roof slopes down (0 = north)
+      const ts = ring.map(([x, y]) => x * dx + y * dy), t0 = Math.min(...ts), t1 = Math.max(...ts);
+      const z = (x, y) => top - rise * ((x * dx + y * dy) - t0) / Math.max(0.1, t1 - t0);
+      return plan((roofs, tile, tint) => pushRoofFaces(capTriangles(ring, z), roofs, tile, tint), z);
+    }
+    case 'pyramidal': case 'cone': return plan(taper([[1, wallTop], [0, top]]));
+    case 'mansard': {
+      const inset = Math.min(2.2, width * 0.2), sc = Math.max(0.3, 1 - 2 * inset / width);
+      return plan(taper([[1, wallTop], [sc, top]]));
+    }
+    case 'dome': case 'round':
+      return plan(taper([0, 1, 2, 3, 4, 5].map(k => {
+        const t = k / 5 * Math.PI / 2;
+        return [Math.cos(t), wallTop + rise * Math.sin(t)];
+      })));
+    case 'onion':
+      return plan(taper([[1, 0], [1.15, 0.25], [1.1, 0.45], [0.75, 0.7], [0.35, 0.88], [0, 1]].map(([sc, h]) => [sc, wallTop + rise * h])));
+    default: return null;
+  }
+}
+
 /**
  * A building's colour multiplier: OSM's mapped colour (blended in gently, since textures carry the material),
  * otherwise a stable slight brightness and warm/cool drift.
  */
 function buildingTint(b, mapped) {
-  const r1 = Math.abs(Math.sin(b.id * 7.13) * 43758.5453) % 1, r2 = Math.abs(Math.sin(b.id * 3.71) * 24634.6345) % 1;
+  const id = b.tintId ?? b.id;   // a building's parts share its drift
+  const r1 = Math.abs(Math.sin(id * 7.13) * 43758.5453) % 1, r2 = Math.abs(Math.sin(id * 3.71) * 24634.6345) % 1;
   const bright = 0.9 + 0.16 * r1, warm = (r2 - 0.5) * 0.08;
   let rgb = [bright * (1 + warm), bright, bright * (1 - warm)];
   if (mapped) {
     try {
       const c = new THREE.Color(mapped), mean = (c.r + c.g + c.b) / 3 || 1;
-      // Gentle: "red" in OSM usually means red brick, not paint, so cap the shift at about +-20%.
-      rgb = rgb.map((v, i) => v * Math.min(1.2, Math.max(0.82, 0.8 + 0.2 * [c.r, c.g, c.b][i] / mean)));
+      // Hue strongly, brightness gently: "red" in OSM usually means red brick, not paint, and the texture carries
+      // the material, but a green copper dome or a pale stone tower should read as one.
+      const bright = Math.min(1.25, Math.max(0.75, 0.75 + 0.5 * mean));
+      rgb = rgb.map((v, i) => v * bright * Math.min(1.45, Math.max(0.6, 0.55 + 0.45 * [c.r, c.g, c.b][i] / mean)));
     } catch (e) { /* not a colour three.js knows: keep the drift */ }
   }
   return rgb;
@@ -1651,20 +1840,24 @@ function buildMeshes() {
   const walls = Object.fromEntries(FACADE_TYPES.map(m => [m, { pos: [], uv: [], shade: [], tan: [], bit: [] }]));
   const roofSets = Object.fromEntries(ROOF_TYPES.map(r => [r, { pos: [], uv: [], shade: [], tan: [], bit: [] }]));
   const rooftop = [];   // penthouses and rooftop units, as shaded boxes
-  for (const b of pack.buildings) {
+  for (const b of buildingsToDraw()) {
     if (b.flat) continue;
     const m = facadeFor(b);
     // Overlapping OSM building parts often share a height; a few centimetres' stagger stops their roofs z-fighting.
     // A part starting a little above the ground (OSM min_height under RAISED) would float: it goes down to the ground.
-    const base = b.minHeight < RAISED ? 0 : b.minHeight, fullTop = Math.max(b.height, base + 1) + (b.id % 5) * 0.04;
+    const base = b.part ? b.minHeight : b.minHeight < RAISED ? 0 : b.minHeight;
+    const fullTop = Math.max(b.height, base + 1) + (b.id % 5) * 0.04;
     let roofType = roofFor(m, b);
+    // A mapped roof shape (OSM Simple 3D Buildings) is built as mapped; pitched shapes get a pitched-roof texture.
+    const shaped = b.roofShape && b.roofShape !== 'flat' ? roofPlan(b, base, fullTop) : null;
+    if (shaped && ['gravel', 'green', 'glass'].includes(roofType)) roofType = shaped.round ? 'copper' : 'slate';
     // Small houses get a real pitched (gable) roof; a footprint that isn't roughly rectangular keeps a flat one.
-    const gable = roofType === 'shingles' ? gablePlan(b, base, fullTop) : null;
-    if (roofType === 'shingles' && !gable) roofType = 'gravel';
+    const gable = shaped ? null : roofType === 'shingles' ? gablePlan(b, base, fullTop) : null;
+    if (roofType === 'shingles' && !gable && !shaped) roofType = 'gravel';
     const roofs = roofSets[roofType], tile = ROOFS[roofType][1];
-    const top = gable ? gable.wallTop : fullTop;
+    const top = shaped ? shaped.wallTop : gable ? gable.wallTop : fullTop;
     // Flat roofs on anything bigger than a shed have a parapet (taller on towers); skybridges don't.
-    const parapet = !gable && base < RAISED && top - base >= 5 ? (top > 30 ? 1.2 : 0.9) : 0;
+    const parapet = !gable && !shaped && base < RAISED && top - base >= 5 ? (top > 30 ? 1.2 : 0.9) : 0;
     if (parapet) addRooftop(b, m, top, rooftop);
     // No two buildings quite alike: a slight brightness and warm/cool drift, or OSM's own colour when mapped.
     const jitter = buildingTint(b, b.wallColour), roofJitter = buildingTint(b, b.roofColour);
@@ -1683,10 +1876,11 @@ function buildMeshes() {
           const nx = outward * (by - ay) / len, ny = outward * -(bx - ax) / len;
           const facing = nx * SUN[0] + ny * SUN[1];   // walls turned to the sun are lit; the rest sit in shade
           const light = LOOK.shade + (LOOK.lit - LOOK.shade) * Math.max(0, facing) + 0.06 * Math.max(0, -facing);
-          const u0 = along / BAY, u1 = (along + len) / BAY, v0 = base / FLOOR, v1 = top / FLOOR;
+          const ta = shaped ? shaped.wallTopAt(ax, ay) : top, tb = shaped ? shaped.wallTopAt(bx, by) : top;
+          const u0 = along / BAY, u1 = (along + len) / BAY, v0 = base / FLOOR, va = ta / FLOOR, vb = tb / FLOOR;
           along += len;
-          w.pos.push(ax, ay, base, bx, by, base, bx, by, top, ax, ay, base, bx, by, top, ax, ay, top);
-          w.uv.push(u0, v0, u1, v0, u1, v1, u0, v0, u1, v1, u0, v1);
+          w.pos.push(ax, ay, base, bx, by, base, bx, by, tb, ax, ay, base, bx, by, tb, ax, ay, ta);
+          w.uv.push(u0, v0, u1, v0, u1, vb, u0, v0, u1, vb, u0, va);
           // Grime: walls darken towards the ground (bottom vertices), so facades don't look freshly printed.
           for (const g of [0.84, 0.84, 1, 0.84, 1, 1]) {
             w.shade.push(light * g * jitter[0], light * g * jitter[1], light * g * jitter[2]);
@@ -1702,7 +1896,7 @@ function buildMeshes() {
           }
         }
       });
-      if (gable) continue;
+      if (gable || shaped) continue;
       const outer = polygon[0].map(toLocal);
       const shape = new THREE.Shape(outer.map(([x, y]) => new THREE.Vector2(x, y)));
       for (const hole of polygon.slice(1)) shape.holes.push(new THREE.Path(hole.map(toLocal).map(([x, y]) => new THREE.Vector2(x, y))));
@@ -1717,8 +1911,11 @@ function buildMeshes() {
       roof.dispose();
     }
     if (gable) addGable(gable, roofs, tile, roofJitter, w, jitter);
-    scene3d.ranges.set(b.id, { material: m, roofType, wallStart, wallEnd: w.pos.length / 3, roofStart,
-      roofEnd: roofs.pos.length / 3 });
+    if (shaped) shaped.build(roofs, tile, roofJitter, w, jitter);
+    // A building drawn by its parts has one range per part, all under its own id (hover tints every part).
+    const ranges = scene3d.ranges.get(b.host ?? b.id) || [];
+    ranges.push({ material: m, roofType, wallStart, wallEnd: w.pos.length / 3, roofStart, roofEnd: roofs.pos.length / 3 });
+    scene3d.ranges.set(b.host ?? b.id, ranges);
   }
   const toGeometry = data => {
     const geometry = new THREE.BufferGeometry();
@@ -1831,8 +2028,8 @@ function mergeGeometries(list) {
 
 /** Tints one building's walls and roof (null restores its normal colours). */
 function tintBuilding(id, hex) {
-  const range = scene3d.ranges.get(id);
-  if (!range) return;
+  const ranges = scene3d.ranges.get(id);
+  if (!ranges) return;
   const tint = hex ? new THREE.Color(hex) : null;
   const apply = (geometry, start, end, strength) => {
     const colors = geometry.attributes.color.array, shade = geometry.userData.shade;
@@ -1844,8 +2041,10 @@ function tintBuilding(id, hex) {
     }
     geometry.attributes.color.needsUpdate = true;
   };
-  apply(scene3d.geometries[range.material], range.wallStart, range.wallEnd, 0.75);
-  apply(scene3d.roofGeometries[range.roofType], range.roofStart, range.roofEnd, 0.9);
+  for (const range of ranges) {
+    apply(scene3d.geometries[range.material], range.wallStart, range.wallEnd, 0.75);
+    apply(scene3d.roofGeometries[range.roofType], range.roofStart, range.roofEnd, 0.9);
+  }
 }
 
 // ---------- walking students: other players' recorded paths ----------
