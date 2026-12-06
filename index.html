@@ -1760,36 +1760,28 @@ function lampHalos(points, z, radius, strength) {
   return halos;
 }
 /**
- * Where you are and which way you face, at any zoom: a gold ring with a chevron, a constant size on screen and drawn
- * over buildings (no depth test), so the mascot is easy to find from far up or behind a tower.
+ * Where you are, at any zoom: the mascot drawn over everything with a border of a fixed pixel width (gold inside,
+ * navy outside), like the replay's marker. Rebuilt with the mascot (drawAvatar); hidden on the map, which has its dot.
  */
-let meMarker = null;
-const ME_TURN = { value: 0 };   // heading relative to the camera, radians
-function buildMeMarker() {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0.5], 3));
-  const marker = new THREE.Points(geometry, new THREE.ShaderMaterial({
-    uniforms: { turn: ME_TURN, size: { value: 22 } },
-    vertexShader: `uniform float size; void main() { gl_PointSize = size; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
-    fragmentShader: `uniform float turn;
+const VIEW_WIDTH = { value: 800 };
+const OUTLINE_PASSES = [[2.2, '#1b1f3a', 10], [1.1, '#ffd23f', 11]];   // [width in drawing-buffer pixels, colour, order]
+function outlineMaterial(width, colour) {
+  return new THREE.ShaderMaterial({
+    uniforms: { viewW: VIEW_WIDTH, viewH: VIEW_HEIGHT, width: { value: width }, colour: { value: new THREE.Color(colour) } },
+    vertexShader: `attribute vec3 centre; uniform float viewW, viewH, width;
       void main() {
-        vec2 p = (gl_PointCoord - 0.5) * 2.0;
-        p.y = -p.y;
-        float d = length(p);
-        vec2 q = vec2(cos(turn) * p.x - sin(turn) * p.y, sin(turn) * p.x + cos(turn) * p.y);   // into the heading's frame
-        // A ring round the mascot and a pointer outside it, the way you face; both with a dark edge.
-        bool pointer = q.y >= 0.68 && abs(q.x) <= 0.3 * (0.98 - q.y) / 0.3;
-        bool pointerEdge = q.y >= 0.6 && abs(q.x) <= 0.42 * (1.0 - q.y) / 0.4;
-        if (pointer || (d > 0.36 && d < 0.56)) gl_FragColor = vec4(1.0, 0.82, 0.25, 1.0);
-        else if (pointerEdge || (d >= 0.56 && d < 0.66) || (d > 0.28 && d <= 0.36)) gl_FragColor = vec4(0.106, 0.122, 0.227, 1.0);
-        else discard;
+        mat4 m = projectionMatrix * modelViewMatrix;
+        vec4 c = m * vec4(position, 1.0), o = m * vec4(centre, 1.0);
+        vec2 away = c.xy / c.w - o.xy / o.w;   // out from the part's centre on screen: corners move diagonally, no gaps
+        vec2 dir = length(away) > 1e-6 ? normalize(away * vec2(viewW, viewH)) : vec2(0.0);
+        c.xy += dir / vec2(viewW, viewH) * 2.0 * width * c.w;
+        gl_Position = c;
       }`,
-    depthTest: false, depthWrite: false, transparent: true,
-  }));
-  marker.frustumCulled = false; marker.renderOrder = 10; marker.visible = false;
-  marker.userData.flat = true;
-  return marker;
+    fragmentShader: `uniform vec3 colour; void main() { gl_FragColor = vec4(colour, 1.0); }`,
+    depthTest: false, depthWrite: false,
+  });
 }
+let outlineMaterials = null, avatarOnTop = null;   // made on first use, once three.js is ready
 /**
  * Street lamps along campus paths and a light by each named building's door side, for dusk and night: a dark post,
  * a bright head with a halo (the only things that glow, so it reads like selective bloom without a post-process),
@@ -1895,7 +1887,6 @@ function buildingLayer() {
       this.scene.add(this.avatarShadow);
       this.scene.add(hazePlane());
       if (LOOK.lamps > 0) this.scene.add(buildLamps(LOOK.lamps));
-      this.scene.add(meMarker = buildMeMarker());
       scene3d.layer = this;
       this.renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: false });
       this.renderer.autoClear = false;
@@ -1912,7 +1903,7 @@ function buildingLayer() {
         this.renderer.setSize(canvas.width, canvas.height, false);
       }
       VIEW_HEIGHT.value = canvas.height;
-      ME_TURN.value = ((game.heading || 0) - this.map.getBearing()) * Math.PI / 180;
+      VIEW_WIDTH.value = canvas.width;
       this.aimSun();
       updateStudents(performance.now() / 1000);
       // Camera position in local metres: the eye is where the projection sends w to 0 (clip-space direction 0,0,1,0).
@@ -2670,7 +2661,7 @@ function toggleMapView(force) {
   game.keys = {};
   $('mapTitle').classList.toggle('hidden', !open);
   map.setLayoutProperty('dots', 'visibility', open ? 'visible' : 'none');
-  if (meMarker) meMarker.visible = !open && !!game.pos && !['title', 'loading', 'done'].includes(game.phase);   // the map has its own dot
+  if (scene3d.layer?.avatarOutline) scene3d.layer.avatarOutline.visible = !open && !!game.pos && !['title', 'loading', 'done'].includes(game.phase);   // the map has its own dot
   setInteractive(open);
   map.dragRotate.disable();
   $('mapBtn').classList.toggle('hidden', open);
@@ -2702,8 +2693,6 @@ function toggleMapView(force) {
 /** Where you stand: the camera orbits this spot; you move only by travelling with the map. */
 const LOOK_ZOOM = 18;
 function drawAvatar() {
-  const walking = game.pos && !['title', 'loading', 'done'].includes(game.phase);
-  if (meMarker) { meMarker.visible = !!walking && !game.mapView; if (walking) meMarker.geometry.attributes.position.setXYZ(0, ...toLocal(game.pos), 0.5), meMarker.geometry.attributes.position.needsUpdate = true; }
   const lift = game.avatarLift || 0;
   const parts = avatarFeatures(game.pos, game.heading).filter(f => f.properties.color !== '#00000055');
   if (lift) for (const f of parts) { f.properties.base += lift; f.properties.top += lift; }
@@ -2722,7 +2711,42 @@ function drawAvatar() {
     mesh.castShadow = true;
     layer.avatarShadow.add(mesh);
   }
+  drawAvatarOutline(parts);
   map.triggerRepaint();
+}
+/** The mascot again, in the 3D scene and on top of everything, with its border (OUTLINE_PASSES). */
+function drawAvatarOutline(parts) {
+  const layer = scene3d.layer;
+  if (!layer) return;
+  if (!layer.avatarOutline) { layer.avatarOutline = new THREE.Group(); layer.avatarOutline.userData.flat = true; layer.scene.add(layer.avatarOutline); }
+  const group = layer.avatarOutline;
+  outlineMaterials ||= OUTLINE_PASSES.map(([w, c]) => outlineMaterial(w, c));
+  avatarOnTop ||= new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false });
+  for (const old of [...group.children]) { old.geometry.dispose(); group.remove(old); }
+  group.visible = !!game.pos && !game.mapView && !['title', 'loading', 'done'].includes(game.phase);
+  if (!group.visible) return;
+  const boxes = parts.map(f => {
+    const ring = f.geometry.coordinates[0].slice(0, -1).map(toLocal);
+    const geometry = new THREE.ExtrudeGeometry(new THREE.Shape(ring.map(([x, y]) => new THREE.Vector2(x, y))),
+      { depth: Math.max(0.01, f.properties.top - f.properties.base), bevelEnabled: false }).toNonIndexed();
+    geometry.translate(0, 0, f.properties.base);
+    geometry.computeVertexNormals();
+    const n = geometry.attributes.normal.array, colour = new THREE.Color(f.properties.color.slice(0, 7)), colours = [];
+    for (let i = 0; i < n.length; i += 3) {
+      const light = n[i + 2] > 0.5 ? 1.15 : n[i] > 0.5 || n[i + 1] < -0.5 ? 0.75 : 0.92;
+      colours.push(colour.r * light, colour.g * light, colour.b * light);
+    }
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+    return geometry;
+  });
+  // Each part's border grows from the middle of the whole mascot, so the parts' borders join into one silhouette.
+  const all = boxes.flatMap(g => [...g.attributes.position.array]);
+  const mid = [0, 1, 2].map(k => { let lo = Infinity, hi = -Infinity; for (let i = k; i < all.length; i += 3) { lo = Math.min(lo, all[i]); hi = Math.max(hi, all[i]); } return (lo + hi) / 2; });
+  for (const g of boxes) g.setAttribute('centre', new THREE.Float32BufferAttribute(Array.from({ length: g.attributes.position.count }, () => mid).flat(), 3));
+  OUTLINE_PASSES.forEach(([, , order], k) => boxes.forEach(g => {
+    const mesh = new THREE.Mesh(g, outlineMaterials[k]); mesh.renderOrder = order; mesh.frustumCulled = false; group.add(mesh);
+  }));
+  for (const g of boxes) { const mesh = new THREE.Mesh(g, avatarOnTop); mesh.renderOrder = 12; mesh.frustumCulled = false; group.add(mesh); }
 }
 const pitchFor = zoom => 50 + (zoom - ZOOM_MIN) * 4;
 
