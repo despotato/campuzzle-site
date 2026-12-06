@@ -1105,7 +1105,7 @@ async function fetchWeather(lat, lon) {
     if (hit && Date.now() - hit.at < 15 * 60000) return hit.current;
   } catch { /* no cache */ }
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}`
-    + '&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,snow_depth&wind_speed_unit=ms';
+    + '&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,snow_depth,cloud_cover&wind_speed_unit=ms';
   const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 1500);
   try {
     const response = await fetch(url, { signal: abort.signal });
@@ -1123,7 +1123,8 @@ function readWeather(current, forced) {
   const from = (forced ? 290 : current.wind_direction_10m ?? 270) * Math.PI / 180;   // the wind blows from here
   return { kind, label, heavy: !!heavy, temp: forced ? (kind === 'snow' ? -3 : 9) : current.temperature_2m,
     windy: speed > 9, wind: [-Math.sin(from) * speed, -Math.cos(from) * speed],
-    snowDepth: forced ? (kind === 'snow' ? 0.1 : 0) : current.snow_depth ?? null, live: false };
+    snowDepth: forced ? (kind === 'snow' ? 0.1 : 0) : current.snow_depth ?? null, live: false, speed,
+    cloud: forced ? { clear: 5, cloudy: 55, overcast: 95 }[forced] ?? 90 : current.cloud_cover ?? 30 };
 }
 const mixColour = (a, b, t) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
 /** A time-of-day look under the weather: greyer sky, softer light and shadows, fog or haze closing in. */
@@ -2279,15 +2280,16 @@ function buildTrees(trees) {
     return { matrix, r, leaf: leafFor(r, r2) };
   });
   const variety = p => tint.setRGB(0.88 + p.r * 0.22, 0.9 + p.r * 0.16, 0.78 + p.r * 0.18);   // subtle species variety
-  const instanced = (parts, list, colourOf) => {
-    const mesh = new THREE.InstancedMesh(geometryOf(parts), withLook(new THREE.MeshBasicMaterial({ vertexColors: true })), list.length);
+  const instanced = (parts, list, colourOf, sway = false) => {
+    const material = withLook(new THREE.MeshBasicMaterial({ vertexColors: true }));
+    const mesh = new THREE.InstancedMesh(geometryOf(parts), sway ? withSway(material) : material, list.length);
     list.forEach((p, i) => { mesh.setMatrixAt(i, p.matrix); mesh.setColorAt(i, colourOf(p)); });
     return mesh;
   };
   const leafy = placed.filter(p => p.leaf), bare = placed.filter(p => !p.leaf), out = [];
-  if (leafy.length) out.push(instanced(TRUNK, leafy, variety), instanced(CROWN, leafy, p => colour.set(p.leaf).multiply(variety(p))));
+  if (leafy.length) out.push(instanced(TRUNK, leafy, variety), instanced(CROWN, leafy, p => colour.set(p.leaf).multiply(variety(p)), true));
   if (bare.length) {
-    const mesh = new THREE.InstancedMesh(BARE_GEOMETRY, withLook(new THREE.MeshBasicMaterial({ vertexColors: true })), bare.length);
+    const mesh = new THREE.InstancedMesh(BARE_GEOMETRY, withSway(withLook(new THREE.MeshBasicMaterial({ vertexColors: true }))), bare.length);
     bare.forEach((p, i) => { mesh.setMatrixAt(i, p.matrix); mesh.setColorAt(i, variety(p)); });
     out.push(mesh);
   }
@@ -2371,6 +2373,338 @@ function setStudents(trails) {
   walks.forEach((w, i) => shirts.setColorAt(i, tint.set(STUDENT_SHIRTS[i % STUDENT_SHIRTS.length])));
   for (const mesh of [shirts, bodies]) { mesh.castShadow = true; mesh.frustumCulled = false; layer.scene.add(mesh); }
   layer.students = { walks, meshes: [shirts, bodies] };
+}
+
+// ---------- a living campus: sky (sun, moon, stars, clouds) and traffic, for looks only ----------
+/** A pixel disc texture: the sun with a soft rim, or the moon lit to tonight's phase. */
+function discTexture(kind) {
+  const N = 16, canvas = document.createElement('canvas');
+  canvas.width = canvas.height = N;
+  const g = canvas.getContext('2d');
+  // Moon phase: 0 new, 0.5 full (days since a known new moon over the 29.53-day cycle).
+  const phase = (((Date.now() - Date.UTC(2000, 0, 6, 18, 14)) / 86400000) / 29.530588) % 1;
+  const k = Math.cos(2 * Math.PI * phase);
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const nx = (x + 0.5) / N * 2 - 1, ny = (y + 0.5) / N * 2 - 1, r = Math.hypot(nx, ny);
+    if (r > 1) continue;
+    if (kind === 'sun') g.fillStyle = r > 0.8 ? '#ffd970' : '#fff6c9';
+    else {
+      const w = Math.sqrt(Math.max(0, 1 - ny * ny)), lit = phase < 0.5 ? nx > k * w : nx < -k * w;
+      g.fillStyle = lit ? ((x * 7 + y * 3) % 11 === 0 ? '#c9cfdc' : '#eef1f7') : '#4a5378';   // earthshine on the dark side
+    }
+    g.fillRect(x, y, 1, 1);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.magFilter = texture.minFilter = THREE.NearestFilter;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+/** One screen-facing point drawn with a texture (three.js sprites don't suit MapLibre's camera). */
+function skyDisc(kind, size) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
+  const material = new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
+    uniforms: { map: { value: discTexture(kind) }, size: { value: size }, glow: { value: kind === 'sun' ? 1 : 0 } },
+    vertexShader: 'uniform float size; void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_PointSize = size; }',
+    fragmentShader: `uniform sampler2D map; uniform float glow;
+void main() {
+  vec2 p = gl_PointCoord * 2.0 - 1.0; float r = length(p);
+  vec2 uv = (p * 1.6) * 0.5 + 0.5;
+  vec4 disc = (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) ? vec4(0.0) : texture2D(map, uv);
+  float halo = glow * 0.35 * (1.0 - smoothstep(0.55, 1.0, r));
+  gl_FragColor = disc.a > 0.5 ? disc : vec4(1.0, 0.93, 0.7, halo);
+}` });
+  const point = new THREE.Points(geometry, material);
+  point.frustumCulled = false;
+  point.renderOrder = -20;
+  return point;
+}
+function buildSky() {
+  const sky = new THREE.Group(), night = LOOK.night > 0.5, grey = WEATHER?.live ? (WEATHER.cloud ?? 0) / 100 : 0;
+  const unit = Math.max(1, Math.round(3 * PIX * 10) / 10);   // canvas pixels per CSS pixel (the map draws at PIX)
+  // Only a low band of sky ever shows (the camera tilts to 85° at most), so the sun and moon keep their compass
+  // direction but sit low in it: 2° up plus a fifth of their real height.
+  const el = (2 + Math.atan(SUN_HEIGHT) * 180 / Math.PI * 0.2) * Math.PI / 180;
+  sky.userData.dir = new THREE.Vector3(SUN[0] * Math.cos(el), SUN[1] * Math.cos(el), Math.sin(el));
+  const covered = WEATHER?.live && ['overcast', 'fog', 'rain', 'snow', 'storm'].includes(WEATHER.kind);
+  if (!covered) {
+    // The sun where the light comes from; at night that light is the moon's.
+    sky.add(sky.userData.disc = skyDisc(night ? 'moon' : 'sun', Math.round((night ? 40 : 56) * PIX * 3.3)));
+    if (night) {
+      const stars = [], rand = (i, s) => { const h = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453; return h - Math.floor(h); };
+      for (let i = 0; i < 420; i++) {
+        const az = rand(i, 1) * Math.PI * 2, el = (1.5 + 22 * rand(i, 2) ** 1.6) * Math.PI / 180;   // most in the visible band
+        stars.push(Math.cos(az) * Math.cos(el), Math.sin(az) * Math.cos(el), Math.sin(el));
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(stars, 3));
+      sky.add(sky.userData.stars = new THREE.Points(geometry, new THREE.PointsMaterial({ color: 0xe8ecff,
+        size: Math.max(1, Math.round(2 * PIX * 3.3)), sizeAttenuation: false, transparent: true, opacity: 0.85, depthWrite: false })));
+      sky.userData.stars.frustumCulled = false;
+      sky.userData.stars.renderOrder = -21;
+    }
+  }
+  // Blocky clouds on a ring well out from the view, so they frame the horizon and never cover the campus from above.
+  const cloudCount = Math.round(6 + 26 * (WEATHER?.live ? Math.max(grey, covered ? 0.8 : 0) : 0.3));
+  const parts = [], rand = (i, s) => { const h = Math.sin(i * 91.17 + s * 47.53) * 24634.6345; return h - Math.floor(h); };
+  for (let i = 0; i < cloudCount; i++) {
+    const az = rand(i, 1) * Math.PI * 2, dist = 2000 + rand(i, 2) * 700, cx = Math.cos(az) * dist, cy = Math.sin(az) * dist;
+    const z = 140 + rand(i, 3) * 300, puffs = 3 + Math.floor(rand(i, 4) * 4);
+    for (let p = 0; p < puffs; p++) {
+      const w = 110 + rand(i * 7 + p, 5) * 140, d = 70 + rand(i * 7 + p, 6) * 80, h = 30 + rand(i * 7 + p, 7) * 40;
+      const box = new THREE.BoxGeometry(w, d, h).toNonIndexed();
+      box.translate(cx + (p - puffs / 2) * 90 + rand(i, p + 8) * 40, cy + rand(i, p + 9) * 60, z + rand(i, p + 10) * 30);
+      const n = box.attributes.normal.array, colours = [];
+      for (let v = 0; v < n.length; v += 3) { const l = n[v + 2] > 0.5 ? 1 : n[v + 2] < -0.5 ? 0.78 : 0.9; colours.push(l, l, l); }
+      box.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+      parts.push(box);
+    }
+  }
+  const tone = night ? 0x39405e : covered ? 0xb4bac2 : 0xffffff;
+  const clouds = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshBasicMaterial({ vertexColors: true, color: tone,
+    transparent: true, opacity: covered ? 0.95 : 0.9, depthWrite: false }));
+  clouds.frustumCulled = false;
+  clouds.renderOrder = -19;
+  sky.add(sky.userData.clouds = clouds);
+  return sky;
+}
+/** Keeps the sky centred on the camera; clouds drift with the wind (or a light westerly). */
+function updateSky(sky, eye, seconds) {
+  const { disc, stars, clouds, dir } = sky.userData;
+  if (disc) disc.position.set(eye.x + dir.x * 2400, eye.y + dir.y * 2400, dir.z * 2400);
+  if (stars) { stars.position.set(eye.x, eye.y, 0); stars.scale.setScalar(2400); }
+  const wind = WEATHER?.wind || [3, 0.5];
+  clouds.position.set(eye.x + ((wind[0] * seconds * 0.6) % 600), eye.y + ((wind[1] * seconds * 0.6) % 600), 0);
+}
+
+/** Trees sway in the wind: the crown leans, more at the top, each tree on its own beat. */
+const SWAY = { time: { value: 0 }, wind: { value: 0.5 } };
+function withSway(material) {
+  const look = material.onBeforeCompile;
+  material.onBeforeCompile = shader => {
+    look(shader);
+    shader.uniforms.swayTime = SWAY.time; shader.uniforms.swayWind = SWAY.wind;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nuniform float swayTime;\nuniform float swayWind;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+#ifdef USE_INSTANCING
+float swayBeat = dot(instanceMatrix[3].xy, vec2(0.37, 0.23));
+#else
+float swayBeat = 0.0;
+#endif
+float swayLean = swayWind * pow(max(0.0, position.z - 2.5) / 5.0, 2.0);
+transformed.x += sin(swayTime * 1.7 + swayBeat) * 0.22 * swayLean;
+transformed.y += cos(swayTime * 1.3 + swayBeat * 1.3) * 0.12 * swayLean;`);
+  };
+  material.customProgramCacheKey = () => 'look-sway';
+  return material;
+}
+
+// ---------- traffic: cars, buses, bikes and each city's own vehicles on the real streets ----------
+// Per campus: transit bus and tram (LRT/streetcar) colours, special vehicles seen nearby (fire hall, hospital),
+// and how many bikes. Liveries are approximate, two-tone blocks.
+const TRAFFIC = {
+  'st-george': { bus: ['#da251d', '#f4f4f4'], tram: ['#da251d', '#f4f4f4'], extras: ['firetruck', 'firetruck', 'ambulance', 'police', 'taxi', 'taxi'], bikes: 1.4 },
+  tmu: { bus: ['#da251d', '#f4f4f4'], tram: ['#da251d', '#f4f4f4'], extras: ['firetruck', 'ambulance', 'police', 'taxi', 'taxi'], bikes: 1.2 },
+  york: { bus: ['#da251d', '#f4f4f4'], extras: ['police'], bikes: 0.5 },
+  mcmaster: { bus: ['#f4f4f4', '#1d4f91'], extras: ['ambulance', 'ambulance'], bikes: 0.8 },
+  uwaterloo: { bus: ['#f4f4f4', '#0067b1'], tram: ['#f4f4f4', '#0067b1'], extras: [], bikes: 0.8 },
+  laurier: { bus: ['#f4f4f4', '#0067b1'], tram: ['#f4f4f4', '#0067b1'], extras: [], bikes: 0.6 },
+  guelph: { bus: ['#f4f4f4', '#1f4e9c'], extras: [], bikes: 0.8 },
+  western: { bus: ['#f4f4f4', '#2a6f3b'], extras: ['ambulance'], bikes: 0.7 },
+  queens: { bus: ['#f4f4f4', '#00508f'], extras: ['ambulance'], bikes: 0.9 },
+  uottawa: { bus: ['#f4f4f4', '#c8102e'], tram: ['#f4f4f4', '#c8102e'], extras: ['police', 'taxi'], bikes: 1.1 },
+  carleton: { bus: ['#f4f4f4', '#c8102e'], tram: ['#f4f4f4', '#c8102e'], extras: [], bikes: 0.9 },
+  mcgill: { bus: ['#f4f4f4', '#0a5ea8'], extras: ['ambulance', 'firetruck', 'police', 'taxi'], bikes: 1.2 },
+  concordia: { bus: ['#f4f4f4', '#0a5ea8'], extras: ['police', 'taxi'], bikes: 1.1 },
+  umontreal: { bus: ['#f4f4f4', '#0a5ea8'], extras: ['ambulance'], bikes: 0.9 },
+  ulaval: { bus: ['#f4f4f4', '#2b2b6e'], extras: [], bikes: 0.6 },
+  ubc: { bus: ['#f4f4f4', '#0f4c8a'], extras: ['ambulance'], bikes: 1.3 },
+  sfu: { bus: ['#f4f4f4', '#0f4c8a'], extras: [], bikes: 0.4 },
+  uvic: { bus: ['#f4f4f4', '#1d5aa8'], extras: [], bikes: 1.3 },
+  ualberta: { bus: ['#f4f4f4', '#00539f'], tram: ['#f4f4f4', '#00539f'], extras: ['ambulance'], bikes: 0.7 },
+  ucalgary: { bus: ['#f4f4f4', '#c8102e'], tram: ['#f4f4f4', '#c8102e'], extras: ['ambulance'], bikes: 0.6 },
+  usask: { bus: ['#f4f4f4', '#00205b'], extras: ['ambulance'], bikes: 0.6 },
+  umanitoba: { bus: ['#f4f4f4', '#00205b'], extras: [], bikes: 0.6 },
+  dal: { bus: ['#f4f4f4', '#00205b'], extras: ['ambulance'], bikes: 0.7 },
+  mun: { bus: ['#f4f4f4', '#1c3f94'], extras: ['ambulance'], bikes: 0.3 },
+};
+const CAR_COLOURS = ['#d8d8d8', '#2b2e36', '#8c9097', '#f2f2f2', '#7a1f24', '#284b7a', '#3c3f45', '#b9a27a', '#4d6b4a', '#c7c9cc'];
+
+/** Blocky vehicle models, long axis along +y; white parts take the instance colour, the rest keep their own. */
+function vehicleGeometry(type, livery) {
+  const part = (w, l, h, x, y, z, colour) => {
+    const g = new THREE.BoxGeometry(w, l, h).toNonIndexed();
+    g.translate(x, y, z + h / 2);
+    const n = g.attributes.normal.array, c = new THREE.Color(colour), colours = [];
+    for (let i = 0; i < n.length; i += 3) {
+      const light = n[i + 2] > 0.5 ? 1.08 : n[i] > 0.5 || n[i + 1] < -0.5 ? 0.74 : 0.9;
+      colours.push(c.r * light, c.g * light, c.b * light);
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+    g.deleteAttribute('normal'); g.deleteAttribute('uv');
+    return g;
+  };
+  const wheels = (w, l, at) => at.map(y => [part(0.25, 0.7, 0.7, -w / 2, y, 0, '#1a1a1e'), part(0.25, 0.7, 0.7, w / 2, y, 0, '#1a1a1e')]).flat();
+  const glass = '#2d3a4a', [a, b] = livery || ['#ffffff', '#ffffff'];
+  const models = {
+    car: () => [part(1.8, 4.3, 0.75, 0, 0, 0.3, '#ffffff'), part(1.6, 2.2, 0.62, 0, -0.2, 1.05, glass),
+      part(1.62, 1.9, 0.1, 0, -0.2, 1.62, '#ffffff'), ...wheels(1.8, 4.3, [-1.3, 1.3])],
+    taxi: () => [...models.car(), part(0.6, 0.3, 0.25, 0, -0.2, 1.72, '#f7f0c8')],
+    police: () => [...models.car(), part(1.2, 0.3, 0.18, 0, -0.2, 1.72, '#2f6bff'), part(0.6, 0.31, 0.19, 0.3, -0.2, 1.72, '#ff3030')],
+    van: () => [part(2, 5, 1.7, 0, 0, 0.3, '#ffffff'), part(1.9, 0.12, 0.6, 0, 2.5, 1.2, glass), ...wheels(2, 5, [-1.6, 1.6])],
+    bus: () => [part(2.5, 12, 1.2, 0, 0, 0.3, a), part(2.52, 11.6, 0.9, 0, 0, 1.5, glass), part(2.5, 12, 0.5, 0, 0, 2.4, a),
+      part(2.54, 11.9, 0.25, 0, 0, 1.25, b), ...wheels(2.5, 12, [-4, 4])],
+    tram: () => [part(2.6, 15, 1.3, 0, 0, 0.35, a), part(2.62, 14.4, 1.0, 0, 0, 1.65, glass), part(2.6, 15, 0.6, 0, 0, 2.65, a),
+      part(2.64, 15, 0.3, 0, 0, 1.35, b), part(0.3, 3, 0.6, 0, 0, 3.25, '#2a2a2a')],
+    firetruck: () => [part(2.5, 9, 1.8, 0, 0, 0.4, '#c8161d'), part(2.4, 2.4, 1.1, 0, 3.2, 2.2, '#c8161d'),
+      part(2.3, 0.15, 0.6, 0, 4.42, 2.5, glass), part(0.8, 6, 0.3, 0, -1.2, 2.3, '#c9ccd1'), part(1.4, 0.3, 0.2, 0, 3.6, 3.3, '#ff3030'),
+      part(2.52, 8.8, 0.2, 0, 0, 1.2, '#f2f2f2'), ...wheels(2.5, 9, [-3, 0, 3])],
+    ambulance: () => [part(2.2, 6, 2.2, 0, -0.4, 0.4, '#f6f6f2'), part(2.24, 5.8, 0.3, 0, -0.4, 1.3, '#d63a2f'),
+      part(2.0, 0.12, 0.7, 0, 2.6, 1.6, glass), part(1.4, 0.3, 0.2, 0, 1.8, 2.6, '#ff3030'), ...wheels(2.2, 6, [-1.9, 1.9])],
+    plow: () => [part(2.5, 8, 2.0, 0, 0, 0.5, '#e8792a'), part(2.4, 2.3, 1.2, 0, 2.6, 2.5, '#e8792a'), part(3.4, 0.4, 1.1, 0, 4.4, 0.2, '#f1c40f'),
+      part(2.2, 0.15, 0.6, 0, 3.78, 2.9, glass), part(1.3, 0.3, 0.2, 0, 2.6, 3.7, '#ffae00'), ...wheels(2.5, 8, [-2.5, 2.4])],
+    bike: () => [part(0.08, 1.7, 0.08, 0, 0, 0.55, '#2a2a2a'), part(0.12, 0.6, 0.6, 0, 0.6, 0, '#1a1a1e'), part(0.12, 0.6, 0.6, 0, -0.6, 0, '#1a1a1e'),
+      part(0.45, 0.35, 0.65, 0, -0.1, 0.95, '#ffffff'), part(0.3, 0.3, 0.3, 0, -0.05, 1.6, '#e0b38a'), part(0.34, 0.34, 0.14, 0, -0.05, 1.88, '#2b2b2b'),
+      part(0.16, 0.5, 0.18, 0, 0.3, 1.25, '#ffffff')],
+  };
+  return mergeGeometries(models[type]());
+}
+
+/** The streets near campus as long polylines (tile pieces joined end to end), in local metres. */
+function streetLines() {
+  const b = pack.bounds, pad = 0.002, seen = new Set(), pieces = { car: [], bus: [], tram: [], bike: [] };
+  // Tiles of several zoom levels hold the same street, drawn slightly differently: keep it once (a 4 m grid of
+  // where streets of each kind already run).
+  const taken = new Set(), cell = ([lon, lat]) => { const [x, y] = toLocal([lon, lat]); return `${Math.round(x / 4)},${Math.round(y / 4)}`; };
+  const samples = run => {
+    const out = [];
+    for (let i = 1; i < run.length; i++) {
+      const steps = Math.max(1, Math.ceil(Math.hypot((run[i][0] - run[i - 1][0]) * M_LON, (run[i][1] - run[i - 1][1]) * M_LAT) / 4));
+      for (let k = 0; k < steps; k++) out.push([run[i - 1][0] + (run[i][0] - run[i - 1][0]) * k / steps, run[i - 1][1] + (run[i][1] - run[i - 1][1]) * k / steps]);
+    }
+    return out;
+  };
+  const overlaps = (kind, run) => {
+    const pts = samples(run), near = p => { const [cx, cy] = cell(p).split(',').map(Number);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if (taken.has(`${kind}:${cx + dx},${cy + dy}`)) return true; return false; };
+    if (pts.length && pts.filter(near).length / pts.length > 0.6) return true;
+    for (const p of pts) taken.add(`${kind}:${cell(p)}`);
+    return false;
+  };
+  let features = [];
+  try { features = map.querySourceFeatures('omt', { sourceLayer: 'transportation' }); } catch { return pieces; }
+  for (const f of features) {
+    const cls = f.properties.class, sub = f.properties.subclass, kind = cls === 'transit' || (cls === 'rail' && ['tram', 'light_rail'].includes(sub)) ? 'tram'
+      : ['primary', 'secondary', 'trunk'].includes(cls) ? 'bus' : ['tertiary', 'minor'].includes(cls) ? 'car'
+      : cls === 'path' && ['cycleway'].includes(sub) ? 'bike' : null;
+    if (!kind || f.properties.brunnel === 'tunnel') continue;
+    const lines = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [];
+    const inside = ([x, y]) => x > b.west - pad && x < b.east + pad && y > b.south - pad && y < b.north + pad;
+    for (const line of lines) {
+      // Only the stretches on and around campus: tiles hold whole streets reaching kilometres away.
+      let run = [];
+      const keep = () => {
+        if (run.length < 2 || overlaps(kind, run)) { run = []; return; }
+        const key = kind + run.map(p => p.map(v => v.toFixed(6)).join(',')).join(';');
+        if (!seen.has(key)) { seen.add(key); pieces[kind].push({ pts: run.map(toLocal), oneway: f.properties.oneway | 0 }); }
+        run = [];
+      };
+      for (const p of line) { if (inside(p)) run.push(p); else keep(); }
+      keep();
+    }
+  }
+  // Join pieces that meet end to end (tiles cut roads at their edges), so vehicles don't vanish mid-street.
+  const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1.5;
+  for (const kind of Object.keys(pieces)) {
+    const list = pieces[kind], key = p => `${Math.round(p[0])},${Math.round(p[1])}`, starts = new Map();
+    for (const piece of list) {
+      const k = key(piece.pts[0]) + '|' + piece.oneway;
+      if (!starts.has(k)) starts.set(k, []);
+      starts.get(k).push(piece);
+    }
+    for (const piece of list) {
+      if (piece.used) continue;
+      for (let guard = 0; guard < 50; guard++) {
+        const end = piece.pts[piece.pts.length - 1];
+        const next = (starts.get(key(end) + '|' + piece.oneway) || []).find(q => q !== piece && !q.used && near(end, q.pts[0]));
+        if (!next) break;
+        next.used = true;
+        piece.pts = piece.pts.concat(next.pts.slice(1));
+      }
+    }
+    pieces[kind] = list.filter(piece => !piece.used);
+  }
+  return pieces;
+}
+const lengthOf = pts => { const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return cum; };
+
+/** Puts vehicles on the streets: how many follows the length of street (fewer on phones, bikes fewer in snow). */
+function buildTraffic() {
+  const layer = scene3d.layer;
+  if (!layer) return false;
+  const lines = streetLines(), cfg = TRAFFIC[pack.id] || { bus: ['#f4f4f4', '#2b4f8a'], extras: [], bikes: 0.6 };
+  const total = Object.values(lines).reduce((n, l) => n + l.length, 0);
+  if (total < 3) return false;
+  if (layer.traffic) for (const t of layer.traffic.fleets) { layer.scene.remove(t.mesh); t.mesh.geometry.dispose(); }
+  const budget = TOUCH || PHONE.matches ? 0.5 : 1, rand = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
+  const routes = kind => lines[kind].map(l => ({ ...l, cum: lengthOf(l.pts) })).map(l => ({ ...l, len: l.cum[l.cum.length - 1] })).filter(l => l.len > 60);
+  const roads = [...routes('car'), ...routes('bus')], mains = routes('bus'), trams = routes('tram'), paths = routes('bike');
+  const fleets = [], add = (type, colour, list, count, speed, lane, livery) => {
+    if (!list.length || count < 1) return;
+    const riders = [];
+    const totalLen = list.reduce((n, l) => n + l.len, 0);
+    for (let i = 0; i < count; i++) {
+      let pick = rand() * totalLen, line = list[0];
+      for (const l of list) { if (pick < l.len) { line = l; break; } pick -= l.len; }
+      const dir = line.oneway === 1 ? 1 : line.oneway === -1 ? -1 : rand() < 0.5 ? 1 : -1;
+      riders.push({ line, dir, phase: rand() * line.len, speed: speed * (0.85 + rand() * 0.3), lane,
+        colour: colour === 'car' ? CAR_COLOURS[Math.floor(rand() * CAR_COLOURS.length)]
+          : colour === 'shirt' ? STUDENT_SHIRTS[i % STUDENT_SHIRTS.length] : colour });
+    }
+    const mesh = new THREE.InstancedMesh(vehicleGeometry(type, livery), withLook(new THREE.MeshBasicMaterial({ vertexColors: true })), riders.length);
+    const tint = new THREE.Color();
+    riders.forEach((r, i) => mesh.setColorAt(i, tint.set(r.colour)));
+    mesh.castShadow = true; mesh.frustumCulled = false;
+    layer.scene.add(mesh);
+    fleets.push({ mesh, riders });
+  };
+  const roadLen = roads.reduce((n, l) => n + l.len, 0), snowy = SEASON.snow;
+  add('car', 'car', roads, Math.min(140, roadLen / 45) * budget, 9, 1.8);
+  add('van', 'car', roads, Math.min(10, roadLen / 700) * budget, 8, 1.9);
+  add('bus', '#ffffff', mains.length ? mains : roads, Math.min(8, roadLen / 900) * budget, 8, 2.0, cfg.bus);
+  if (cfg.tram) add('tram', '#ffffff', trams, Math.min(6, trams.reduce((n, l) => n + l.len, 0) / 500) * budget, 7, 0, cfg.tram);
+  for (const type of new Set(cfg.extras)) {
+    add(type, type === 'taxi' ? '#f2c230' : '#ffffff', roads, cfg.extras.filter(t => t === type).length * budget + 0.5, 9, 1.9);
+  }
+  if (snowy) add('plow', '#ffffff', mains.length ? mains : roads, 2, 6, 2.0);
+  const bikeCount = Math.min(40, (paths.reduce((n, l) => n + l.len, 0) / 80 + roadLen / 400) * cfg.bikes) * budget * (snowy ? 0.25 : 1);
+  add('bike', 'shirt', paths.length ? [...paths, ...roads] : roads, bikeCount, 4.5, 3.6);
+  layer.traffic = { fleets };
+  return true;
+}
+/** Drives every vehicle along its street on the right-hand side, fading in and out at the street's ends. */
+const TRAFFIC_TEMP = {};
+function updateTraffic(seconds) {
+  const traffic = scene3d.layer?.traffic;
+  if (!traffic) return;
+  if (!TRAFFIC_TEMP.m) Object.assign(TRAFFIC_TEMP, { m: new THREE.Matrix4(), q: new THREE.Quaternion(), up: new THREE.Vector3(0, 0, 1),
+    s: new THREE.Vector3(), at: new THREE.Vector3() });
+  const { m, q, up, s: scale, at } = TRAFFIC_TEMP;
+  for (const fleet of traffic.fleets) {
+    fleet.riders.forEach((r, i) => {
+      const { pts, cum, len } = r.line, run = (seconds * r.speed + r.phase) % len, d = r.dir > 0 ? run : len - run;
+      let k = 1;
+      while (k < cum.length - 1 && cum[k] < d) k++;
+      const a = pts[k - 1], b = pts[k], t = (d - cum[k - 1]) / Math.max(1e-6, cum[k] - cum[k - 1]);
+      let dx = (b[0] - a[0]) * r.dir, dy = (b[1] - a[1]) * r.dir;
+      const n = Math.hypot(dx, dy) || 1; dx /= n; dy /= n;
+      q.setFromAxisAngle(up, Math.atan2(-dx, dy));
+      const fade = Math.min(1, run / 8, (len - run) / 8);
+      m.compose(at.set(a[0] + (b[0] - a[0]) * t + dy * r.lane, a[1] + (b[1] - a[1]) * t - dx * r.lane, 0), q, scale.set(fade, fade, fade));
+      fleet.mesh.setMatrixAt(i, m);
+    });
+    fleet.mesh.instanceMatrix.needsUpdate = true;
+  }
 }
 
 /** Moves every student along its trail, back and forth, facing the way it walks. */
@@ -2465,6 +2799,17 @@ void main() {
   fall.renderOrder = 8;
   fall.userData.opacity = snow ? 0.9 : 0.45;
   return fall;
+}
+
+/** The campus's middle and reach (local metres), from its puzzle landmarks (named city buildings around it don't count). */
+let reachCache = null;
+function campusReach() {
+  if (reachCache) return reachCache;
+  const marks = pack.landmarks.map(l => buildings.get(l.building)).filter(Boolean);
+  const pts = (marks.length ? marks : named).map(b => toLocal(b.center));
+  const x = pts.reduce((n, p) => n + p[0], 0) / Math.max(1, pts.length), y = pts.reduce((n, p) => n + p[1], 0) / Math.max(1, pts.length);
+  const far = pts.map(p => Math.hypot(p[0] - x, p[1] - y)).sort((a, b) => a - b);
+  return (reachCache = { x, y, r: (far[Math.floor(far.length * 0.9)] || 400) + 60 });
 }
 
 function hazePlane() {
@@ -2689,6 +3034,11 @@ function buildingLayer() {
       this.scene.add(this.avatarShadow);
       this.scene.add(hazePlane());
       if (LOOK.lamps > 0) this.scene.add(buildLamps(LOOK.lamps));
+      this.scene.add(this.sky = buildSky());
+      // Traffic needs the street tiles: built once they've loaded (and again if the first try found too few).
+      let tries = 0;
+      const traffic = () => { if (buildTraffic() || ++tries >= 4) m.off('idle', traffic); };
+      m.on('idle', traffic);
       if (WEATHER?.live && ['rain', 'snow', 'storm'].includes(WEATHER.kind)) this.scene.add(this.precip = buildPrecipitation(WEATHER));
       scene3d.layer = this;
       this.renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: false });
@@ -2708,7 +3058,10 @@ function buildingLayer() {
       VIEW_HEIGHT.value = canvas.height;
       VIEW_WIDTH.value = canvas.width;
       this.aimSun();
-      updateStudents(performance.now() / 1000);
+      const seconds = performance.now() / 1000;
+      updateStudents(seconds);
+      updateTraffic(seconds);
+      SWAY.time.value = seconds;
       // Camera position in local metres: the eye is where the projection sends w to 0 (clip-space direction 0,0,1,0).
       const eye = t.eye.set(0, 0, 1, 0).applyMatrix4(t.inverse.copy(this.camera.projectionMatrix).invert());
       PARALLAX_EYE.value.set(eye.x / eye.w, eye.y / eye.w, eye.z / eye.w);
@@ -2716,9 +3069,13 @@ function buildingLayer() {
       // looking straight down (the map) there's no horizon, so no haze.
       const c = this.map.getCenter(), [fx, fy] = toLocal([c.lng, c.lat]);
       const ex = PARALLAX_EYE.value.x, ey = PARALLAX_EYE.value.y, ahead = Math.hypot(fx - ex, fy - ey);
-      LOOK_UNIFORMS.lookEye.value.set(ex, ey);
-      LOOK_UNIFORMS.lookStart.value = ahead + (LOOK.hazeNear ?? 150);
-      LOOK_UNIFORMS.lookEnd.value = ahead + (LOOK.hazeFar ?? 1500);
+      // Haze: in fog, rain or snow it closes in around the camera; otherwise it's clear across the campus and
+      // thickens to the horizon colour past its edge, so the view ends at the campus, not empty land beyond.
+      const fogged = LOOK.hazeNear != null, reach = campusReach();
+      if (fogged) LOOK_UNIFORMS.lookEye.value.set(ex, ey); else LOOK_UNIFORMS.lookEye.value.set(reach.x, reach.y);
+      if (this.sky) updateSky(this.sky, PARALLAX_EYE.value, seconds);
+      LOOK_UNIFORMS.lookStart.value = fogged ? ahead + LOOK.hazeNear : reach.r;
+      LOOK_UNIFORMS.lookEnd.value = fogged ? ahead + LOOK.hazeFar : reach.r + 260;
       if (this.precip) {
         const u = this.precip.material.uniforms;
         u.time.value = performance.now() / 1000;
@@ -2732,7 +3089,7 @@ function buildingLayer() {
         u.opacity.value = this.precip.userData.opacity * Math.max(0.2, Math.min(1, 400 / span));
       }
       const pitch = this.map.getPitch();
-      LOOK_UNIFORMS.lookHazeMax.value = LOOK.hazeMax * Math.min(1, Math.max(0, (pitch - 30) / 30));
+      LOOK_UNIFORMS.lookHazeMax.value = (fogged ? LOOK.hazeMax : 0.97) * Math.min(1, Math.max(0, (pitch - 30) / 30));
       const hidden = pitch > AVATAR_XRAY_PITCH;   // buildings hide the mascot, except seen from nearly overhead
       if (avatarOnTop && avatarOnTop.depthTest !== hidden) {
         for (const material of [avatarOnTop, ...outlineMaterials]) material.depthTest = hidden;
@@ -2821,7 +3178,7 @@ function applyLookToMap() {
 
 function initMap() {
   map = new maplibregl.Map({
-    container: 'map', style: buildStyle(), pixelRatio: PIX, maxPitch: 78, maxZoom: PLAYER_MAX_ZOOM,
+    container: 'map', style: buildStyle(), pixelRatio: PIX, maxPitch: 85, maxZoom: PLAYER_MAX_ZOOM,
     center: [-79.3955, 43.6629], zoom: 15.6,
     pitch: 60, bearing: -20, attributionControl: { compact: true }, fadeDuration: 0,
     canvasContextAttributes: { antialias: false, preserveDrawingBuffer: DEBUG },
@@ -4076,11 +4433,12 @@ async function onBuildingClick(e) {
 }
 
 // ---------- reveal, results, replay ----------
-async function finish(result, saveError) {
+/** Shows a round's results; `shown` (an earlier result opened again) saves nothing, so History gets no duplicate. */
+async function finish(result, saveError, shown = false) {
   game.phase = 'done'; game.result = result;
-  if (STATIC && !practice.on) { localSaves.add(result); shareTrail(result.route); }   // the Java app saves its own rounds
-  setTimeout(loadTraffic, 1500);   // your own walk joins the crowd
-  if (game.mode === 'daily') {
+  if (STATIC && !practice.on && !shown) { localSaves.add(result); shareTrail(result.route); }   // the Java app saves its own
+  if (!shown) setTimeout(loadTraffic, 1500);   // your own walk joins the crowd
+  if (game.mode === 'daily' && !shown) {
     const date = game.date || campusDate();
     store.set(dailyKey(date), String(result.score.total));
     store.set(dailyResultKey(date), JSON.stringify(result));
@@ -5296,7 +5654,16 @@ const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { 
  */
 const localSaves = (() => {
   const KEY = 'rounds', LIMIT = 200, ROUTE_POINTS = 240;
-  const all = () => { try { return JSON.parse(store.get(KEY) || '[]'); } catch (e) { return []; } };
+  // One daily per campus and day: the first, real play (reopening a result once saved it again).
+  const oneDaily = rounds => {
+    const seen = new Set();
+    return rounds.slice().reverse().filter(r => {
+      if (r.mode !== 'daily' || !r.dailyDate) return true;
+      const key = r.campusId + '|' + r.dailyDate;
+      return !seen.has(key) && seen.add(key);
+    }).reverse();
+  };
+  const all = () => { try { return oneDaily(JSON.parse(store.get(KEY) || '[]')); } catch (e) { return []; } };
   const thin = line => !Array.isArray(line) || line.length <= ROUTE_POINTS ? line
     : line.filter((_, i) => i % Math.ceil(line.length / ROUTE_POINTS) === 0 || i === line.length - 1);
   const write = rounds => {
@@ -5310,6 +5677,8 @@ const localSaves = (() => {
     all,
     add(result) {
       const { summary, ...kept } = result;
+      const daily = game.mode === 'daily' ? game.date || campusDate() : null;
+      if (daily && all().some(r => r.mode === 'daily' && r.campusId === pack.id && r.dailyDate === daily)) return;
       const saved = { roundId: game.roundId && !all().some(r => r.roundId === game.roundId) ? game.roundId : id(),
         campusId: pack.id, finishedAt: new Date().toISOString(), dailyDate: game.mode === 'daily' ? game.date || campusDate() : null,
         mode: game.mode === 'daily' ? 'daily' : 'random', difficulty: game.mode === 'daily' ? 'normal' : $('difficulty').dataset.value || 'normal',
@@ -6019,7 +6388,7 @@ function frame(now) {
     if (fwd || side || turn || tilt || lift) {
       game.orbiting = false;
       if (fwd || side) map.panBy([side * 520 * dt, -fwd * 520 * dt], { duration: 0 });
-      map.jumpTo({ bearing: map.getBearing() + turn * 70 * dt, pitch: Math.max(0, Math.min(78, map.getPitch() + tilt * 40 * dt)),
+      map.jumpTo({ bearing: map.getBearing() + turn * 70 * dt, pitch: Math.max(0, Math.min(85, map.getPitch() + tilt * 40 * dt)),
         zoom: Math.max(15, Math.min(21.5, map.getZoom() - lift * 1.4 * dt)) });
     }
   }
@@ -6035,7 +6404,10 @@ function frame(now) {
   // Students keep walking: about 20 redraws a second is smooth at their pace and leaves the GPU idle in between
   // (a moving camera redraws every frame anyway).
   const falling = scene3d.layer?.precip;   // rain and snow move every frame they're drawn: about 30 a second
-  if ((scene3d.layer?.students || falling) && now - studentsPainted >= (falling ? 33 : 50)) { studentsPainted = now; map.triggerRepaint(); }
+  // Students, traffic and swaying trees keep moving: about 20 redraws a second (30 in rain or snow).
+  if ((scene3d.layer?.students || scene3d.layer?.traffic || falling) && now - studentsPainted >= (falling ? 33 : 50)) {
+    studentsPainted = now; map.triggerRepaint();
+  }
   if (WEATHER?.live && WEATHER.kind === 'storm') stormTick(now);
   requestAnimationFrame(frame);
 }
@@ -6302,7 +6674,7 @@ $('viewDailyResult').addEventListener('click', () => {
   if (!result || game.phase !== 'title') return;
   game.mode = 'daily'; game.date = campusDate();
   hide('title');
-  finish(result, null);
+  finish(result, null, true);
 });
 $('mapBtn').addEventListener('click', () => toggleMapView(true));
 $('mapBack').addEventListener('click', () => toggleMapView(false));
@@ -6364,6 +6736,7 @@ for (const card of document.querySelectorAll('.hintcard')) {
   }
   const timeOfDay = LOOKS[params.get('look')] || chooseLook(lookSetting(), ORIGIN[1], ORIGIN[0]);
   LOOK = WEATHER?.live ? weathered(timeOfDay, WEATHER) : timeOfDay;
+  SWAY.wind.value = REDUCED_MOTION.matches ? 0 : Math.min(1.6, 0.35 + (WEATHER?.speed ?? 3) / 8);
   applySeasonToMap();
   SUN = [Math.sin(LOOK.az * Math.PI / 180), Math.cos(LOOK.az * Math.PI / 180)];
   SUN_HEIGHT = LOOK.height;
