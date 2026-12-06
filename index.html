@@ -135,6 +135,16 @@
   #compassHint.hidden { display: none; }
   #compass.radarOn { cursor: pointer; }
   #radarCard .card { text-align: center; max-width: 360px; }
+  /* After the first radar: a callout pointing at the compass, where the direction stays and the radar reopens. */
+  #compass.spotlit { animation: spot 1.1s ease-in-out infinite; z-index: 30; }
+  @keyframes spot { 50% { box-shadow: 0 0 0 8px #ffd23fcc, 0 0 0 16px #ffd23f44; } }
+  #compassTip { position: fixed; z-index: 31; max-width: 220px; padding: 10px 12px; font-size: calc(11px * var(--ts)); line-height: 1.5;
+    color: var(--ink); background: var(--gold); border: 3px solid var(--ink); border-radius: 8px; box-shadow: 0 4px 0 var(--ink);
+    animation: tipIn .25s ease-out; pointer-events: none; }
+  #compassTip::after { content: ''; position: absolute; right: var(--tail, 24px); bottom: -11px; width: 14px; height: 14px; background: var(--gold);
+    border-right: 3px solid var(--ink); border-bottom: 3px solid var(--ink); transform: rotate(45deg); }
+  #compassTip.hidden { display: none; }
+  @keyframes tipIn { from { opacity: 0; transform: translateY(8px); } }
   #radarCard .buttons { justify-content: center; }
   #radarScreen { display: block; width: 264px; height: 264px; max-width: 70vw; max-height: 70vw; margin: 8px auto; image-rendering: pixelated; }
   #mapCheck:disabled { opacity: .5; }
@@ -593,10 +603,18 @@
   .tA.zone .ring { position: absolute; left: 58%; top: 14%; width: 70px; height: 70px; border: 3px dashed var(--gold);
     border-radius: 50%; display: grid; place-items: center; color: var(--gold); font-style: normal; font-size: 26px;
     background: #ffd23f22; animation: tAPulse 1.6s ease-in-out infinite; }
-  .tA.walk .pin { position: absolute; left: 70%; top: 22%; width: 16px; height: 16px; background: var(--gold); border: 3px solid var(--ink);
-    transform: rotate(45deg); animation: tABob 1s ease-in-out infinite alternate; }
-  .tA.walk .trail { position: absolute; left: calc(18% + 12px); top: calc(22% + 14px); width: 52%; height: 36%;
-    border-top: 3px dashed #fff8e7; border-right: 3px dashed #fff8e7; }
+  /* Walk: the route runs along the street from you to the pin's foot; you walk it on a loop. */
+  .tA.walk { --you-x: 14%; --pin-x: 76%; --street: 50%; }
+  .tA.walk .trail { position: absolute; left: var(--you-x); width: calc(var(--pin-x) - var(--you-x)); top: calc(var(--street) - 2px);
+    border-top: 3px dashed #fff8e7; }
+  .tA.walk .ring { position: absolute; left: calc(var(--pin-x) - 14px); top: calc(var(--street) - 8px); width: 28px; height: 16px;
+    border: 3px solid var(--gold); border-radius: 50%; background: #fff8e755; box-sizing: border-box; }
+  .tA.walk .post { position: absolute; left: calc(var(--pin-x) - 2px); top: calc(var(--street) - 30px); width: 4px; height: 30px;
+    background: var(--ink); }
+  .tA.walk .pin { position: absolute; left: calc(var(--pin-x) - 10px); top: calc(var(--street) - 46px); width: 14px; height: 14px;
+    background: var(--gold); border: 3px solid var(--ink); transform: rotate(45deg); animation: tABob 1s ease-in-out infinite alternate; }
+  .tA.walk .you { left: var(--you-x); top: calc(var(--street) - 22px); animation: tAWalk 3.2s ease-in-out infinite; }
+  @keyframes tAWalk { 0%, 20% { left: var(--you-x); } 75%, 100% { left: calc(var(--pin-x) - 10px); } }
   .tA.heat, .tA.cards { display: flex; gap: 10px; align-items: center; justify-content: center; background-image: none;
     background: #fff8e70d; }
   .tA.heat span { padding: 8px 12px; border: 3px solid var(--ink); border-radius: 6px; color: var(--ink); font-size: calc(12px * var(--ts)); }
@@ -643,6 +661,7 @@
   <div class="row"><span>Checks</span><span id="pips"></span></div>
 </div>
 <div id="log" class="panel hidden"><h3>Checks</h3><ol id="checks"></ol><p id="nochecks">None yet. Press <kbd>Space</kbd>.</p></div>
+<div id="compassTip" class="hidden" role="status"></div>
 <div id="compass" class="hidden" title="North"><span id="needle">▲N</span><span id="compassHint" class="hidden"></span></div>
 <button id="mapBtn" class="hidden" title="Open the campus map">🗺 Map <kbd>M</kbd></button>
 <button id="checkBtn" class="hidden" type="button" aria-label="Check the temperature">Check</button>
@@ -2731,6 +2750,169 @@ function updateTraffic(seconds) {
   }
 }
 
+// ---------- construction (OpenStreetMap, tools/apply_construction.py): drawn only, never blocks walking ----------
+/** Coloured boxes merged into one geometry (light baked in, tops brightest). Each part: [w, l, h, x, y, z, colour, yaw]. */
+function blockGeometry(parts) {
+  return mergeGeometries(parts.map(([w, l, h, x, y, z, colour, yaw = 0]) => {
+    const g = new THREE.BoxGeometry(w, l, h).toNonIndexed();
+    g.translate(0, 0, h / 2);
+    if (yaw) g.rotateZ(yaw);
+    g.translate(x, y, z);
+    const n = g.attributes.normal.array, c = new THREE.Color(colour), colours = [];
+    for (let i = 0; i < n.length; i += 3) {
+      const light = n[i + 2] > 0.5 ? 1.08 : n[i] > 0.5 || n[i + 1] < -0.5 ? 0.74 : 0.9;
+      colours.push(c.r * light, c.g * light, c.b * light);
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
+    g.deleteAttribute('normal'); g.deleteAttribute('uv');
+    return g;
+  }));
+}
+const ringLocal = ring => { const pts = ring.map(toLocal); if (pts.length > 1 && pts[0][0] === pts.at(-1)[0] && pts[0][1] === pts.at(-1)[1]) pts.pop(); return pts; };
+const ringArea = pts => pts.reduce((a, p, i) => { const q = pts[(i + 1) % pts.length]; return a + p[0] * q[1] - q[0] * p[1]; }, 0) / 2;
+const ringCentre = pts => [pts.reduce((n, p) => n + p[0], 0) / pts.length, pts.reduce((n, p) => n + p[1], 0) / pts.length];
+/** A flat polygon (bare earth, a floor slab) at height z. */
+function flatPolygon(pts, z) {
+  const shape = new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y)));
+  const g = new THREE.ShapeGeometry(shape);
+  g.translate(0, 0, z);
+  return g;
+}
+/** Walls standing `out` metres outside a ring, `height` tall, with uv in metres / 2 (one texture tile per 2 m). */
+function ringWalls(pts, base, height, out) {
+  const sign = ringArea(pts) > 0 ? 1 : -1, pos = [], uv = [];
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 0.5) continue;
+    const nx = (b[1] - a[1]) / len * sign * out, ny = -(b[0] - a[0]) / len * sign * out;
+    const ax = a[0] + nx, ay = a[1] + ny, bx = b[0] + nx, by = b[1] + ny, top = base + height;
+    pos.push(ax, ay, base, bx, by, base, bx, by, top, ax, ay, base, bx, by, top, ax, ay, top);
+    uv.push(0, 0, len / 2, 0, len / 2, height / 2, 0, 0, len / 2, height / 2, 0, height / 2);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
+}
+const HOARDING = px => { px(0, 0, 16, 16, '#c9a36a'); px(0, 13, 16, 3, '#2f5fa8'); px(0, 12, 16, 1, '#f2efe6'); px(7, 0, 1, 12, '#a8844f');
+  px(3, 4, 1, 1, '#b8915a'); px(11, 8, 1, 1, '#b8915a'); };
+const SCAFFOLD = px => { px(0, 0, 1, 16, '#9aa0a8'); px(8, 0, 1, 16, '#9aa0a8'); px(0, 0, 16, 1, '#a07a4a'); px(0, 8, 16, 1, '#a07a4a');
+  px(0, 1, 16, 1, '#7d5f3a'); px(0, 9, 16, 1, '#7d5f3a'); px(2, 10, 5, 5, '#3f8f5a'); };   // poles, planks, a scrap of green netting
+const DIRT = px => { px(0, 0, 16, 16, '#8a6b4a'); for (const [x, y, c] of [[2, 3, '#7a5c3e'], [9, 1, '#9c7b56'], [5, 9, '#6f5236'], [12, 12, '#9c7b56'],
+  [14, 6, '#7a5c3e'], [1, 13, '#9c7b56'], [7, 5, '#a3855f']]) px(x, y, 2, 1, c); };
+/** A tower crane: lattice mast, jib and counter-jib (the top slews), counterweight, cab, hook. */
+function craneAt([x, y], height, phase) {
+  const crane = new THREE.Group(), H = height;
+  const mastParts = [];
+  for (let z = 0; z < H; z += 2) mastParts.push([1.6, 1.6, 2, 0, 0, z, (z / 2) % 2 ? '#f2b705' : '#d99a00']);
+  mastParts.push([4, 4, 1, 0, 0, 0, '#9a9a9a']);
+  const mast = new THREE.Mesh(blockGeometry(mastParts), withLook(new THREE.MeshBasicMaterial({ vertexColors: true })));
+  const top = new THREE.Mesh(blockGeometry([[1.2, 40, 1.2, 0, 15, 0, '#f2b705'], [1.0, 14, 1.0, 0, -7, 0, '#f2b705'],
+    [2.6, 3, 2.4, 0, -12, -1.2, '#8f9297'], [2, 2.2, 2, 1.6, 1, -1.8, '#e9e4d6'], [0.6, 0.6, 5, 0, 0, 1.2, '#d99a00'],
+    [0.08, 0.08, 14, 0, 26, -14, '#2a2a2a'], [0.6, 0.6, 0.8, 0, 26, -14.6, '#2a2a2a']]),
+    withLook(new THREE.MeshBasicMaterial({ vertexColors: true })));
+  top.position.set(0, 0, H);
+  crane.add(mast, top);
+  crane.position.set(x, y, 0);
+  crane.userData = { top, phase };
+  for (const m of [mast, top]) m.castShadow = true;
+  return crane;
+}
+/** Everything under construction on this campus (none if the pack has no construction data). */
+function buildConstruction() {
+  const c = pack.construction, group = new THREE.Group();
+  group.userData.cranes = [];
+  if (!c) return group;
+  const textured = (draw, extra = {}) => withLook(new THREE.MeshBasicMaterial({ map: pixelTexture(draw), side: THREE.DoubleSide, ...extra }));
+  const craneSpots = (c.cranes || []).map(toLocal);
+  const wantCrane = (centre, height) => { if (!craneSpots.some(p => Math.hypot(p[0] - centre[0], p[1] - centre[1]) < 70)) craneSpots.push(centre); };
+  const fences = [], dirt = [], cages = [], slabs = [];
+  for (const site of c.sites || []) {
+    const pts = ringLocal(site.outline);
+    if (pts.length < 3) continue;
+    fences.push(ringWalls(pts, 0, 2.4, 0.2));
+    dirt.push(flatPolygon(pts, 0.07));
+    if (Math.abs(ringArea(pts)) > 2500) wantCrane(ringCentre(pts), 30);
+  }
+  for (const b of c.buildings || []) {
+    const pts = ringLocal(b.outline);
+    if (pts.length < 3) continue;
+    const h = Math.max(6, Math.min(80, b.height || 14));
+    cages.push(ringWalls(pts, 0, h, 1.0));
+    for (let z = 3.2; z < h; z += 3.2) slabs.push(flatPolygon(pts, z));
+    if (h > 12 || Math.abs(ringArea(pts)) > 1500) wantCrane(ringCentre(pts), h);
+  }
+  // Textured pieces carry uv, not colours: merged here (mergeGeometries only takes position and colour).
+  const mergeTextured = list => {
+    const pos = [], uv = [];
+    for (let g of list) {
+      if (g.index) g = g.toNonIndexed();
+      pos.push(...g.attributes.position.array);
+      if (g.attributes.uv) uv.push(...g.attributes.uv.array);
+      else for (let i = 0; i < g.attributes.position.count; i++) uv.push(g.attributes.position.array[i * 3] / 2, g.attributes.position.array[i * 3 + 1] / 2);
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    merged.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    return merged;
+  };
+  const add = (list, material, shadow = true) => {
+    if (!list.length) return;
+    const mesh = new THREE.Mesh(mergeTextured(list), material);
+    mesh.castShadow = shadow;
+    group.add(mesh);
+  };
+  add(fences, textured(HOARDING));
+  add(dirt, textured(DIRT), false);
+  add(cages, textured(SCAFFOLD, { alphaTest: 0.5 }));
+  add(slabs, withLook(new THREE.MeshBasicMaterial({ color: 0xb9b6ae, side: THREE.DoubleSide })));
+  // Road works: cones every 5 m along one side, a striped barrier at each end.
+  const cone = blockGeometry([[0.5, 0.5, 0.08, 0, 0, 0, '#2a2a2a'], [0.34, 0.34, 0.3, 0, 0, 0.08, '#ff6a13'],
+    [0.26, 0.26, 0.12, 0, 0, 0.38, '#f4f4f4'], [0.2, 0.2, 0.2, 0, 0, 0.5, '#ff6a13']]);
+  const barrier = blockGeometry([[1.8, 0.25, 0.25, 0, 0, 0.75, '#ff6a13'], [1.8, 0.26, 0.12, 0, 0, 0.85, '#f4f4f4'],
+    [0.15, 0.4, 0.75, -0.8, 0, 0, '#3a3a3a'], [0.15, 0.4, 0.75, 0.8, 0, 0, '#3a3a3a']]);
+  const cones = [], barriers = [];
+  for (const line of c.roads || []) {
+    const pts = line.map(toLocal), cum = lengthOf(pts), len = cum.at(-1);
+    for (let d = 2; d < len && cones.length < 800; d += 5) {
+      let k = 1; while (k < cum.length - 1 && cum[k] < d) k++;
+      const a = pts[k - 1], b = pts[k], t = (d - cum[k - 1]) / Math.max(1e-6, cum[k] - cum[k - 1]), n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      cones.push([a[0] + (b[0] - a[0]) * t + (b[1] - a[1]) / n * 2.5, a[1] + (b[1] - a[1]) * t - (b[0] - a[0]) / n * 2.5, 0]);
+    }
+    for (const [p, q] of [[pts[0], pts[1]], [pts.at(-1), pts.at(-2)]]) barriers.push([p[0], p[1], Math.atan2(q[1] - p[1], q[0] - p[0]) + Math.PI / 2]);
+  }
+  const instances = (geometry, list) => {
+    if (!list.length) return;
+    const mesh = new THREE.InstancedMesh(geometry, withLook(new THREE.MeshBasicMaterial({ vertexColors: true })), list.length);
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 0, 1), one = new THREE.Vector3(1, 1, 1);
+    list.forEach(([x, y, yaw], i) => mesh.setMatrixAt(i, m.compose(new THREE.Vector3(x, y, 0), q.setFromAxisAngle(up, yaw || 0), one)));
+    group.add(mesh);
+  };
+  instances(cone, cones);
+  instances(barrier, barriers);
+  craneSpots.slice(0, 12).forEach((p, i) => {
+    const crane = craneAt(p, 42 + (i % 3) * 8, i * 1.7);
+    group.add(crane);
+    group.userData.cranes.push(crane);
+  });
+  return group;
+}
+/** Cranes slew slowly back and forth (still with reduced motion). */
+function updateConstruction(group, seconds) {
+  if (!group || REDUCED_MOTION.matches) return;
+  for (const crane of group.userData.cranes) crane.userData.top.rotation.z = crane.userData.phase + Math.sin(seconds * 0.06 + crane.userData.phase) * 1.4;
+}
+/** Named construction projects as map labels ("… · under construction"). */
+function constructionLabels() {
+  const c = pack.construction;
+  if (!c) return [];
+  return [...(c.buildings || []), ...(c.sites || [])].filter(s => s.name).map((s, i) => {
+    const pts = s.outline, centre = [pts.reduce((n, p) => n + p[0], 0) / pts.length, pts.reduce((n, p) => n + p[1], 0) / pts.length];
+    return { id: 'construction-' + i, center: centre, height: 3, name: `${s.name.replace(/^(Construction of the |Future site of the )/i, '')} · under construction`,
+      category: 'construction' };
+  });
+}
+
 /** Moves every student along its trail, back and forth, facing the way it walks. */
 const STUDENT_TEMP = {};   // reused every frame (filled on first use, once three.js has loaded)
 function updateStudents(seconds) {
@@ -2800,18 +2982,20 @@ function buildPrecipitation(w) {
   geometry.setAttribute('tail', new THREE.BufferAttribute(tail, 1));
   const base = snow ? [0.96, 0.97, 1.0] : [0.72, 0.78, 0.86], drift = snow ? 0.4 : 0.6;
   const material = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, centre: { value: new THREE.Vector2() },
+    uniforms: { time: { value: 0 }, centre: { value: new THREE.Vector2() }, scale: { value: 1 }, base: { value: 0 },
       drift: { value: new THREE.Vector2(w.wind[0] * drift, w.wind[1] * drift) }, speed: { value: snow ? 1.3 : 16 },
       len: { value: 1.4 }, size: { value: SIZE }, height: { value: HEIGHT }, opacity: { value: snow ? 0.9 : 0.45 },
       colour: { value: new THREE.Color().setRGB(...base.map((v, i) => Math.min(1, v * LOOK.tint[i]))) } },
     vertexShader: `attribute float tail;
-uniform float time, speed, len, size, height;
+uniform float time, speed, len, size, height, scale, base;
 uniform vec2 centre, drift;
 void main() {
+  // The whole box scales about the camera with its distance (scale), so the weather looks the same at any zoom.
   vec3 p = position;
   vec2 xy = p.xy + drift * time;${snow ? '\n  xy += vec2(sin(time * 0.9 + p.z), cos(time * 0.7 + p.x)) * 0.7;' : ''}
-  xy = centre + mod(xy - centre + 0.5 * size, size) - 0.5 * size;
-  vec3 at = vec3(xy, mod(p.z - time * speed, height)) - tail * len * normalize(vec3(drift, -speed));
+  xy = mod(xy, size) * scale;
+  xy = centre + mod(xy - centre + 0.5 * size * scale, size * scale) - 0.5 * size * scale;
+  vec3 at = vec3(xy, base + mod(p.z - time * speed, height) * scale) - tail * len * scale * normalize(vec3(drift, -speed));
   gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
   gl_PointSize = ${Math.max(1, Math.round(3 * PIX))}.0;
 }`,
@@ -3064,10 +3248,13 @@ function buildingLayer() {
       this.scene.add(this.avatarShadow);
       this.scene.add(hazePlane());
       if (LOOK.lamps > 0) this.scene.add(buildLamps(LOOK.lamps));
-      this.scene.add(this.sky = buildSky());
+      try { this.scene.add(this.sky = buildSky()); } catch (error) { console.warn('sky', error); }
+      // Decoration only: if any of it fails, the game still loads without it.
+      try { this.scene.add(this.construction = buildConstruction()); } catch (error) { console.warn('construction', error); }
       // Traffic needs the street tiles: built once they've loaded (and again if the first try found too few).
       let tries = 0;
-      const traffic = () => { if (buildTraffic() || ++tries >= 4) m.off('idle', traffic); };
+      const traffic = () => { let built = false; try { built = buildTraffic(); } catch (error) { console.warn('traffic', error); tries = 4; }
+        if (built || ++tries >= 4) m.off('idle', traffic); };
       m.on('idle', traffic);
       if (WEATHER?.live && ['rain', 'snow', 'storm'].includes(WEATHER.kind)) this.scene.add(this.precip = buildPrecipitation(WEATHER));
       scene3d.layer = this;
@@ -3092,6 +3279,7 @@ function buildingLayer() {
       updateStudents(seconds);
       updateTraffic(seconds);
       SWAY.time.value = seconds;
+      updateConstruction(this.construction, seconds);
       // Camera position in local metres: the eye is where the projection sends w to 0 (clip-space direction 0,0,1,0).
       const eye = t.eye.set(0, 0, 1, 0).applyMatrix4(t.inverse.copy(this.camera.projectionMatrix).invert());
       PARALLAX_EYE.value.set(eye.x / eye.w, eye.y / eye.w, eye.z / eye.w);
@@ -3109,14 +3297,15 @@ function buildingLayer() {
       if (this.precip) {
         const u = this.precip.material.uniforms;
         u.time.value = performance.now() / 1000;
-        u.centre.value.set(fx, fy);
-        // The box grows with the view (zoomed out you'd see its edges), thinning out so it reads as distant weather.
-        const view = Math.hypot(this.map.getCanvas().clientWidth, this.map.getCanvas().clientHeight)
-          * 40075016 * Math.cos(c.lat * Math.PI / 180) / (512 * 2 ** this.map.getZoom()) * (1 + this.map.getPitch() / 45);
-        const span = Math.min(4000, Math.max(260, view));
-        u.size.value = span;
-        u.height.value = Math.max(70, span * 0.25);
-        u.opacity.value = this.precip.userData.opacity * Math.max(0.2, Math.min(1, 400 / span));
+        // The weather falls between the camera and what it looks at, in a box scaled to the camera's distance:
+        // zoomed out, the drops are bigger and nearer the lens instead of tiny specks far below.
+        const eyeZ = PARALLAX_EYE.value.z, dist = Math.hypot(ahead, eyeZ);
+        const scale = Math.max(1, Math.min(14, dist / 220));
+        const k = 0.3, mx = ex + (fx - ex) * k, my = ey + (fy - ey) * k, mz = eyeZ * (1 - k);
+        u.scale.value = scale;
+        u.centre.value.set(mx, my);
+        u.base.value = Math.max(0, mz - u.height.value * scale * 0.6);
+        u.opacity.value = this.precip.userData.opacity;
       }
       const pitch = this.map.getPitch();
       LOOK_UNIFORMS.lookHazeMax.value = (fogged ? LOOK.hazeMax : 0.97) * Math.min(1, Math.max(0, (pitch - 30) / 30));
@@ -3397,6 +3586,7 @@ function placeCheckLabels() {
   });
 }
 
+let constructionNamed = null;   // construction projects with names, labelled like buildings (filled once)
 function placeLabels() {
   placeCheckLabels();
   placePreview();
@@ -3413,7 +3603,8 @@ function placeLabels() {
     // On the overview map: landmarks first, then other named buildings as you zoom in. In the zone, labels too.
     const pool = game.phase === 'guess' || game.phase === 'hint' || game.phase === 'zone'
       ? labelled.filter(b => game.zoneBuildings.has(b.id))
-      : game.mapView && zoom < 16.3 ? landmarkBuildings : named;
+      : game.mapView && zoom < 16.3 ? [...landmarkBuildings, ...(constructionNamed ||= constructionLabels())]
+      : [...named, ...(constructionNamed ||= constructionLabels())];
     const limit = game.mapView ? 70 : game.phase === 'walk' ? 14 : 40;
     const reach = game.mapView ? Infinity : 700;
     const candidates = pool.map(b => ({ b, d: distOf(b.center, here) + (b.category ? 0 : 400) }))
@@ -5045,7 +5236,7 @@ async function replay() {
 const TUTORIAL = [
   ['Find the zone', `<div class="tA zone"><i class="you"></i><i class="ring">?</i></div>`,
     'A zone is hidden around one building near you. Find the zone, then guess the building.'],
-  ['Walk', `<div class="tA walk"><i class="you"></i><b class="trail"></b><i class="pin"></i></div>`,
+  ['Walk', `<div class="tA walk"><b class="trail"></b><i class="ring"></i><i class="post"></i><i class="pin"></i><i class="you"></i></div>`,
     '{tap} the ground to drop a pin. {tap} the pin again to walk there.'],
   ['Check the heat', `<div class="tA heat"><span style="background:#6f8cff">Cold</span><span style="background:#ff9f1c">Warmer</span><span style="background:#ff4d2e">Hot</span></div>`,
     'Check to feel the heat: warmer means closer to the zone. You get {checks} checks.'],
@@ -6505,7 +6696,26 @@ function openRadar(direction = game.radarDirection) {
   const tick = now => { drawRadar(bearing, calm() ? null : (now - start) / 1000); if (!$('radarCard').classList.contains('hidden') && !calm()) radarFrame = requestAnimationFrame(tick); };
   radarFrame = requestAnimationFrame(tick);
 }
-function closeRadar() { cancelAnimationFrame(radarFrame); hide('radarCard'); }
+function closeRadar() {
+  cancelAnimationFrame(radarFrame); hide('radarCard');
+  if (!store.get('radarTipShown')) { store.set('radarTipShown', '1'); pointAtCompass(); }
+}
+/** Once ever: a pulsing ring and a callout show where the radar's letter stays (the compass). Any tap or 7 s ends it. */
+function pointAtCompass() {
+  const compass = $('compass'), tip = $('compassTip');
+  if (compass.classList.contains('hidden')) return;
+  tip.textContent = 'The direction stays on your compass. Tap it to see the radar again.';
+  show('compassTip');
+  const c = compass.getBoundingClientRect(), t = tip.getBoundingClientRect();
+  const left = Math.max(8, Math.min(innerWidth - t.width - 8, c.left + c.width / 2 - t.width + 30));
+  tip.style.left = left + 'px';
+  tip.style.top = (c.top - t.height - 16) + 'px';
+  tip.style.setProperty('--tail', Math.round(left + t.width - (c.left + c.width / 2) - 10) + 'px');   // tail over the compass
+  compass.classList.add('spotlit');
+  const end = () => { compass.classList.remove('spotlit'); hide('compassTip'); removeEventListener('pointerdown', end, true); clearTimeout(timer); };
+  const timer = setTimeout(end, 7000);
+  setTimeout(() => addEventListener('pointerdown', end, true), 300);
+}
 $('radarClose').addEventListener('click', closeRadar);
 $('compass').addEventListener('click', () => openRadar());
 /** A pixel radar screen: rings, the lit quarter around `bearing`, and a sweep beam with a fading trail. */

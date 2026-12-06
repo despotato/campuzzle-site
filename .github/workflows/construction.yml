@@ -1,0 +1,42 @@
+# Refreshes construction (fenced sites, buildings going up, road works, cranes) in every campus pack from
+# OpenStreetMap, weekly. Drawing only: nothing here changes where players walk or any puzzle.
+# The tool is a copy of tools/apply_construction.py from the game's repo; it never decodes the daily schedule.
+name: Refresh construction
+on:
+  schedule:
+    - cron: "17 9 * * 1"   # Mondays, 09:17 UTC
+  push:
+    branches: [main]
+    paths: ["packs/**"]   # after a deploy, top up any pack whose data is older than today
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+concurrency:
+  group: construction
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch from Overpass
+        run: |
+          args=""
+          if [ "${{ github.event_name }}" = "push" ]; then args="--skip-fresh"; fi
+          python3 -I .github/tools/apply_construction.py $args $(ls packs/*.json | grep -v index.json)
+      - name: Commit if anything changed
+        run: |
+          if git diff --quiet; then echo "No changes"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898699+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "Refresh construction from OpenStreetMap"
+          git pull -q --rebase && git push -q
+          # A push made with this workflow's token may not start a Pages build on its own: ask for one.
+          gh api -X POST "repos/${{ github.repository }}/pages/builds" >/dev/null || echo "Pages build request failed"
+        env:
+          GH_TOKEN: ${{ github.token }}
