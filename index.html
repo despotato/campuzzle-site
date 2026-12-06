@@ -3,9 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Campus Hot &amp; Cold — Explore</title>
+<title>Campuzzle</title>
 <!-- Favicon: a 16x16 pixel thermometer, cold blue on top, hot red at the bulb. -->
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22 shape-rendering=%22crispEdges%22%3E%3Crect x=%220%22 y=%220%22 width=%2216%22 height=%2216%22 fill=%22%231b1f3a%22/%3E%3Crect x=%226%22 y=%221%22 width=%224%22 height=%2211%22 fill=%22%23fff8e7%22/%3E%3Crect x=%225%22 y=%2211%22 width=%226%22 height=%224%22 fill=%22%23fff8e7%22/%3E%3Crect x=%226%22 y=%2210%22 width=%224%22 height=%226%22 fill=%22%23fff8e7%22/%3E%3Crect x=%227%22 y=%222%22 width=%222%22 height=%224%22 fill=%22%236f8cff%22/%3E%3Crect x=%227%22 y=%226%22 width=%222%22 height=%226%22 fill=%22%23ff4d2e%22/%3E%3Crect x=%226%22 y=%2211%22 width=%224%22 height=%223%22 fill=%22%23ff4d2e%22/%3E%3Crect x=%227%22 y=%2214%22 width=%222%22 height=%221%22 fill=%22%23ff4d2e%22/%3E%3Crect x=%2211%22 y=%223%22 width=%222%22 height=%221%22 fill=%22%23ffd23f%22/%3E%3Crect x=%2211%22 y=%226%22 width=%222%22 height=%221%22 fill=%22%23ffd23f%22/%3E%3Crect x=%2211%22 y=%229%22 width=%222%22 height=%221%22 fill=%22%23ffd23f%22/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22 shape-rendering=%22crispEdges%22%3E%3Crect x=%220%22 y=%220%22 width=%2216%22 height=%2216%22 fill=%22%231b1f3a%22/%3E%3Crect x=%223%22 y=%225%22 width=%229%22 height=%229%22 fill=%22%23ffd23f%22/%3E%3Crect x=%226%22 y=%222%22 width=%223%22 height=%223%22 fill=%22%23ffd23f%22/%3E%3Crect x=%2212%22 y=%228%22 width=%223%22 height=%223%22 fill=%22%23ffd23f%22/%3E%3Crect x=%225%22 y=%227%22 width=%222%22 height=%222%22 fill=%22%23ff4d2e%22/%3E%3Crect x=%228%22 y=%2210%22 width=%222%22 height=%222%22 fill=%22%236f8cff%22/%3E%3C/svg%3E">
+<meta name="description" content="Campuzzle: find the hidden zone on a real 3D campus, then name the building. A daily geography puzzle for Canadian universities.">
+<meta name="theme-color" content="#1b1f3a">
+<meta property="og:title" content="Campuzzle">
+<meta property="og:description" content="Find the hidden zone on a real 3D campus, then name the building.">
+<meta property="og:url" content="https://campuzzle.com/">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Silkscreen&display=swap" rel="stylesheet">
 <!-- Pinned with integrity hashes: if the CDN ever served different code, the browser would refuse it. -->
@@ -15,14 +20,15 @@
 <style>
   :root {
     --ink: #1b1f3a; --paper: #fff8e7; --hot: #ff4d2e; --warm: #ff9f1c; --cool: #4cc9f0; --cold: #6f8cff;
-    --gold: #ffd23f; --mint: #7fd6c2; --shadow: 0 4px 0 #0008;
+    --gold: #ffd23f; --mint: #7fd6c2; --hot-deep: #c8341a; --shadow: 0 4px 0 #0008;
+    --ts: 1;
     --font: "Silkscreen", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1f3a; color: var(--paper); font: 14px/1.35 var(--font); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1f3a; color: var(--paper); font: calc(14px * var(--ts))/1.35 var(--font); }
   #map { position: fixed; inset: 0; }
   #map canvas { image-rendering: pixelated; image-rendering: crisp-edges; }
-  .maplibregl-ctrl-attrib { font: 10px system-ui, sans-serif; }
+  .maplibregl-ctrl-attrib { font: calc(10px * var(--ts)) system-ui, sans-serif; }
   .panel { background: #1b1f3aee; border: 3px solid var(--paper); box-shadow: var(--shadow); padding: 10px 12px; }
   .hidden { display: none !important; }
   button { font: inherit; color: var(--ink); background: var(--gold); border: 3px solid var(--ink); box-shadow: 0 4px 0 var(--ink);
@@ -39,11 +45,11 @@
 
   /* Building name labels, drawn crisp over the pixelated map. */
   #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
-  #labels div { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 10px; line-height: 1; padding: 3px 5px 2px;
+  #labels div { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: calc(10px * var(--ts)); line-height: 1; padding: 3px 5px 2px;
     background: #1b1f3acc; color: var(--paper); border: 1px solid #fff8e766; will-change: transform; }
   #labels div.zone { border-color: var(--mint); color: var(--mint); }
-  #labels div.target { border-color: var(--gold); color: var(--gold); font-size: 12px; }
-  #youMarker { position: fixed; left: -24px; top: 0; pointer-events: none; color: var(--gold); font-size: 12px;
+  #labels div.target { border-color: var(--gold); color: var(--gold); font-size: calc(12px * var(--ts)); }
+  #youMarker { position: fixed; left: -24px; top: 0; pointer-events: none; color: var(--gold); font-size: calc(12px * var(--ts));
     text-shadow: 2px 2px 0 #000; animation: bob 600ms steps(2) infinite; }
   @keyframes bob { 50% { margin-top: -3px; } }
 
@@ -54,38 +60,38 @@
   #pips i { width: 14px; height: 14px; background: var(--gold); border: 2px solid var(--paper); }
   #pips i.used { background: transparent; }
   #log { position: fixed; top: 12px; right: 12px; width: 230px; max-height: 45vh; overflow: auto; }
-  #log h3, .title-sm { margin: 0 0 6px; font-size: 13px; color: var(--gold); }
+  #log h3, .title-sm { margin: 0 0 6px; font-size: calc(13px * var(--ts)); color: var(--gold); }
   #log ol { margin: 0; padding-left: 4px; list-style: none; }
   #log li { margin: 2px 0; }
   #compass { position: fixed; right: 18px; bottom: 70px; width: 64px; height: 64px; border-radius: 50%;
     border: 3px solid var(--paper); background: #1b1f3acc; display: grid; place-items: center; }
-  #needle { font-size: 18px; color: var(--hot); transition: transform 60ms linear; }
-  #mapBtn { position: fixed; right: 12px; bottom: 150px; font-size: 16px; padding: 10px 14px; text-align: left; }
-  #mapBtn small { display: block; font-size: 10px; margin-top: 2px; }
+  #needle { font-size: calc(18px * var(--ts)); color: var(--hot); transition: transform 60ms linear; }
+  #mapBtn { position: fixed; right: 12px; bottom: 150px; font-size: calc(16px * var(--ts)); padding: 10px 14px; text-align: left; }
+  #mapBtn small { display: block; font-size: calc(10px * var(--ts)); margin-top: 2px; }
   #mapBtn.pulse, #practiceBtn.pulse { animation: pulse 900ms steps(2) infinite; }
   #checkBtn { display: block; position: fixed; left: 12px; bottom: max(16px, env(safe-area-inset-bottom));
     min-width: 116px; min-height: 52px; touch-action: manipulation; }
   @keyframes pulse { 50% { box-shadow: 0 0 0 6px #ffd23f99, 0 4px 0 var(--ink); } }
-  #travelCursor { position: fixed; left: 0; top: 0; pointer-events: none; padding: 4px 8px; font-size: 11px;
+  #travelCursor { position: fixed; left: 0; top: 0; pointer-events: none; padding: 4px 8px; font-size: calc(11px * var(--ts));
     transform: translate(14px, -30px); background: #1b1f3aee; border: 2px solid var(--gold); color: var(--gold); white-space: nowrap; }
   #travelCursor.blocked { border-color: var(--hot); color: var(--hot); }
   #checkLabels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
   #checkLabels div.warmest { outline: 3px solid #fff8e7; }
   #checkLabels .arrow { display: inline-block; margin-left: 4px; font-weight: bold; }
-  #checkLabels div { position: absolute; left: 0; top: 0; font-size: 11px; padding: 2px 5px; white-space: nowrap; color: #1b1f3a;
+  #checkLabels div { position: absolute; left: 0; top: 0; font-size: calc(11px * var(--ts)); padding: 2px 5px; white-space: nowrap; color: #1b1f3a;
     border: 2px solid #1b1f3a; font-weight: bold; }
-  #help { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); white-space: nowrap; font-size: 12px; }
+  #help { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); white-space: nowrap; font-size: calc(12px * var(--ts)); }
   #toast { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); text-align: center; pointer-events: none;
-    font-size: 40px; text-shadow: 4px 4px 0 #000a; transition: opacity 300ms; }
-  #toast small { display: block; font-size: 16px; margin-top: 6px; }
+    font-size: calc(40px * var(--ts)); text-shadow: 4px 4px 0 #000a; transition: opacity 300ms; }
+  #toast small { display: block; font-size: calc(16px * var(--ts)); margin-top: 6px; }
   /* Check readings are sentences ("Cold · Search east from here"): smaller, and wrapped within the screen. */
   #toast.long { font-size: clamp(18px, 4.2vw, 30px); width: min(720px, calc(100vw - 32px)); }
   #vignette { position: fixed; inset: 0; pointer-events: none; opacity: 0; transition: opacity 600ms; }
   #banner { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); max-width: min(680px, 92vw); text-align: center; }
   #banner .hint { color: var(--gold); margin-top: 4px; }
-  #tip { position: fixed; pointer-events: none; padding: 4px 8px; font-size: 12px; transform: translate(12px, 12px); }
+  #tip { position: fixed; pointer-events: none; padding: 4px 8px; font-size: calc(12px * var(--ts)); transform: translate(12px, 12px); }
   #mapTitle { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); text-align: center; }
-  #mapTitle small { display: block; font-size: 11px; opacity: .8; }
+  #mapTitle small { display: block; font-size: calc(11px * var(--ts)); opacity: .8; }
   #mapTitle { display: flex; align-items: center; gap: 12px; }
   #mapTitle.hidden { display: none; }
   #mapTitle .taps { display: none; }
@@ -97,10 +103,10 @@
   #previewPin i { position: absolute; left: -13px; top: -44px; width: 22px; height: 22px; background: var(--gold);
     border: 4px solid var(--ink); transform: rotate(45deg); }
   #previewPin::after { content: ''; position: absolute; left: -2px; top: -16px; width: 4px; height: 16px; background: var(--ink); }
-  #previewPin span { position: absolute; left: 20px; top: -50px; white-space: nowrap; font-size: 11px; padding: 3px 7px;
+  #previewPin span { position: absolute; left: 20px; top: -50px; white-space: nowrap; font-size: calc(11px * var(--ts)); padding: 3px 7px;
     background: #1b1f3aee; border: 2px solid var(--gold); color: var(--gold); animation: pulse 900ms steps(2) infinite; }
   #mapActions { display: flex; gap: 8px; }
-  #stages { font-size: 9px; display: flex; gap: 4px; align-items: center; white-space: nowrap; }
+  #stages { font-size: calc(9px * var(--ts)); display: flex; gap: 4px; align-items: center; white-space: nowrap; }
   #stages b { opacity: .45; font-weight: normal; }
   #stages b.on { opacity: 1; color: var(--gold); font-weight: bold; }
   /* Practice coach: one short line at a time, top centre (below the map panel when the map is open). */
@@ -110,21 +116,21 @@
   #coach.hidden { display: none; }
   /* Stage 2: the hint banner takes the top centre, so the coach moves to the bottom. */
   #coach.low { top: auto; bottom: 16px; }
-  #coach .head { display: flex; justify-content: space-between; align-items: center; color: var(--gold); font-size: 10px; }
-  #coach p { margin: 0; font-size: 14px; line-height: 1.4; }
+  #coach .head { display: flex; justify-content: space-between; align-items: center; color: var(--gold); font-size: calc(10px * var(--ts)); }
+  #coach p { margin: 0; font-size: calc(14px * var(--ts)); line-height: 1.4; }
   #coachDone { justify-self: end; }
   #coachDone.hidden, #coachSkip.hidden { display: none; }
   /* Phones: under the HUD, so the compass, clue tab and buttons along the bottom stay in view. */
-  @media (max-width: 640px) { #coach { top: 104px; padding: 6px 10px; } #coach p { font-size: 12px; }
+  @media (max-width: 640px) { #coach { top: 104px; padding: 6px 10px; } #coach p { font-size: calc(12px * var(--ts)); }
     body:has(#mapTitle:not(.hidden)) #coach, #coach.low { top: 104px; bottom: auto; }
     body:has(#hintScreen:not(.hidden)) #coach { display: none; } }   /* the hint cards fill the screen and say the same */
-  #pinTag { position: fixed; left: 0; top: 0; white-space: nowrap; font-size: 11px; padding: 4px 8px; z-index: 5;
+  #pinTag { position: fixed; left: 0; top: 0; white-space: nowrap; font-size: calc(11px * var(--ts)); padding: 4px 8px; z-index: 5;
     background: #1b1f3aee; border: 2px solid var(--gold); color: var(--gold); cursor: pointer; box-shadow: none; }
   #pinTag.hidden { display: none; }
   #previewPin span:empty { display: none; }
-  #controlsBtn { position: fixed; right: 92px; bottom: 82px; font-size: 11px; padding: 6px 10px; }
+  #controlsBtn { position: fixed; right: 92px; bottom: 82px; font-size: calc(11px * var(--ts)); padding: 6px 10px; }
   #controlsBtn.hidden { display: none; }
-  #compassHint { position: absolute; left: 50%; top: 50%; width: 20px; margin: -10px 0 0 -10px; text-align: center; font-size: 11px;
+  #compassHint { position: absolute; left: 50%; top: 50%; width: 20px; margin: -10px 0 0 -10px; text-align: center; font-size: calc(11px * var(--ts));
     line-height: 16px; color: var(--ink); background: var(--gold); border: 2px solid var(--ink); }
   #compassHint.hidden { display: none; }
   #mapCheck:disabled { opacity: .5; }
@@ -134,23 +140,25 @@
   .screen { position: fixed; inset: 0; display: grid; place-items: center; background: #1b1f3a66; padding: 16px; }
   .card { max-width: 640px; width: 100%; max-height: calc(100dvh - 32px); overflow-y: auto; }   /* short screens scroll */
   h1 { font-size: clamp(28px, 6vw, 52px); line-height: 1; margin: 0 0 6px; color: var(--gold); text-shadow: 4px 4px 0 var(--hot); }
-  h1 .amp { font-family: Georgia, "Times New Roman", serif; font-style: italic; }
+  /* The two z's: one hot, one cold. */
+  h1 .zh { color: var(--hot); text-shadow: 4px 4px 0 var(--ink); }
+  h1 .zc { color: var(--cold); text-shadow: 4px 4px 0 var(--ink); }
   h2 { margin: 0 0 8px; color: var(--gold); }
   .lead { margin: 0 0 14px; }
   .rules { display: grid; gap: 6px; margin: 0 0 14px; padding-left: 20px; }
   /* Title screen: the essentials up front (campus, mode, Start); everything else in a small row or Settings. */
   /* Title screen: compact and roomy. A narrower card with real padding, Start and practice side by side. */
   #title .card { max-width: 460px; padding: 22px 26px; }
-  #title .tagline { margin: -4px 0 14px; font-size: 12px; opacity: .8; }
+  #title .tagline { margin: -4px 0 14px; font-size: calc(12px * var(--ts)); opacity: .8; }
   #title #campusChoice { align-items: center; gap: 6px; margin-bottom: 12px; }
   #title #campusChoice .homeStatus { margin: 0 4px 0 0; flex-basis: 100%; }
-  #title #campusChoice button, #title #modeChoice button { font-size: 11px; padding: 5px 9px; box-shadow: 0 3px 0 var(--ink); }
+  #title #campusChoice button, #title #modeChoice button { font-size: calc(11px * var(--ts)); padding: 5px 9px; box-shadow: 0 3px 0 var(--ink); }
   #title .startRow { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 14px; }
-  #title .startRow button { padding: 8px 14px; font-size: 14px; }
-  #title #startBtn { flex: 1 1 auto; font-size: 16px; }
+  #title .startRow button { padding: 8px 14px; font-size: calc(14px * var(--ts)); }
+  #title #startBtn { flex: 1 1 auto; font-size: calc(16px * var(--ts)); }
   #title .startRow .hidden { display: none; }
   #title .titleMore { display: flex; flex-wrap: wrap; gap: 8px; }
-  #title .titleMore button { font-size: 11px; padding: 5px 9px; box-shadow: 0 3px 0 var(--ink); }
+  #title .titleMore button { font-size: calc(11px * var(--ts)); padding: 5px 9px; box-shadow: 0 3px 0 var(--ink); }
   #title .titleMore button.hidden { display: none; }
   #settings { z-index: 20; background: #0b0d1ed9; }
   /* Narrow phones: short labels, a little less padding, nothing wraps or clips. */
@@ -158,8 +166,8 @@
   @media (max-width: 400px) {
     .long { display: none; } .short { display: inline; }
     #title .card { padding: 16px 16px; }
-    #title h1 { font-size: 22px; }
-    #title .lead { font-size: 12px; }
+    #title h1 { font-size: calc(22px * var(--ts)); }
+    #title .lead { font-size: calc(12px * var(--ts)); }
     #title .titleMore { display: grid; grid-template-columns: repeat(3, 1fr); }
     #title .titleMore button { white-space: nowrap; }
     #pauseMenu .pauseRow { flex-direction: column; }
@@ -171,48 +179,49 @@
   #pauseMenu .pauseButtons { display: grid; gap: 12px; margin-bottom: 12px; }
   #pauseMenu .pauseRow { display: flex; gap: 12px; }
   #pauseMenu .pauseRow button { flex: 1 1 0; white-space: nowrap; }
-  #pauseMenu .note { margin: 0 0 20px; font-size: 11px; line-height: 1.5; opacity: .8; }
-  #pauseMenu .pauseKeysTitle { margin: 0 0 10px; padding-top: 16px; border-top: 2px dashed #fff8e755; font-size: 12px;
+  #pauseMenu .note { margin: 0 0 20px; font-size: calc(11px * var(--ts)); line-height: 1.5; opacity: .8; }
+  #pauseMenu .pauseKeysTitle { margin: 0 0 10px; padding-top: 16px; border-top: 2px dashed #fff8e755; font-size: calc(12px * var(--ts));
     color: var(--gold); }
-  #pauseMenu .pauseKeys { display: grid; grid-template-columns: 1fr auto; gap: 10px 18px; margin: 0; font-size: 12px;
+  #pauseMenu .pauseKeys { display: grid; grid-template-columns: 1fr auto; gap: 10px 18px; margin: 0; font-size: calc(12px * var(--ts));
     align-items: center; }
   #pauseMenu .pauseKeys dt { opacity: .75; }
   #pauseMenu .pauseKeys dd { margin: 0; text-align: right; }
   #pauseMenu .pauseKeys kbd { margin-left: 3px; }
   #pauseMenu .taps { display: none; }
   @media (pointer: coarse) { #pauseMenu .keys { display: none; } #pauseMenu .taps { display: grid; } }
-  @media (max-width: 640px) { #pauseMenu .card { padding: 20px 20px; } #pauseMenu .pauseRow button { font-size: 12px; padding: 8px 6px; } }
+  @media (max-width: 640px) { #pauseMenu .card { padding: 20px 20px; } #pauseMenu .pauseRow button { font-size: calc(12px * var(--ts)); padding: 8px 6px; } }
   #settings .card { max-width: 400px; padding: 22px 26px; }
   #settings .choice { align-items: center; margin-bottom: 12px; }
-  #settings .label { font-size: 11px; opacity: .75; min-width: 56px; }
+  #settings .label { font-size: calc(11px * var(--ts)); opacity: .75; min-width: 56px; }
   /* Start and practice: two equal columns. After today's daily, its result gets a full line of its own below. */
   #title .startRow { display: grid; grid-template-columns: 1fr 1fr; }
   #title .startRow button { min-width: 0; white-space: nowrap; }
   #title .startRow #viewDailyResult { grid-column: 1 / -1; order: 3; }
   @media (max-width: 640px) {
     #title .card { padding: 18px 18px; }
-    #title #campusChoice button, #title .titleMore button { font-size: 10px; padding: 5px 7px; }
+    #title #campusChoice button, #title .titleMore button { font-size: calc(10px * var(--ts)); padding: 5px 7px; }
     #title .titleMore { gap: 6px; flex-wrap: nowrap; }
     #title .titleMore button { flex: 1 1 auto; }
-    #title .startRow button { font-size: 12px; padding: 8px 4px; }
+    #title .startRow button { font-size: calc(12px * var(--ts)); padding: 8px 4px; }
   }
-  .controls { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0 0 16px; font-size: 12px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px 18px; margin: 0 0 16px; font-size: calc(12px * var(--ts)); }
   .choice { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
-  .choice button { padding: 6px 10px; font-size: 12px; }
+  .choice button { padding: 6px 10px; font-size: calc(12px * var(--ts)); }
   .choice button[aria-checked="true"] { background: var(--gold); }
-  .choice small { font-size: 10px; opacity: .75; }
-  .note { font-size: 11px; margin: 0 0 12px; opacity: .85; }
-  #modeLabel { font-size: 11px; color: var(--mint); margin-bottom: 4px; }
+  #textSize { accent-color: var(--gold); width: 180px; }
+  .choice small { font-size: calc(10px * var(--ts)); opacity: .75; }
+  .note { font-size: calc(11px * var(--ts)); margin: 0 0 12px; opacity: .85; }
+  #modeLabel { font-size: calc(11px * var(--ts)); color: var(--mint); margin-bottom: 4px; }
   #cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
   .hintcard { aspect-ratio: 3 / 4; display: grid; place-items: center; text-align: center; padding: 10px; background: var(--paper);
     color: var(--ink); border: 3px solid var(--ink); box-shadow: 0 6px 0 var(--ink); cursor: pointer; transition: transform 180ms; }
   .hintcard:hover { transform: translateY(-4px); }
-  .hintcard .back { font-size: 44px; }
-  .hintcard .lvl { font-size: 13px; }
+  .hintcard .back { font-size: calc(44px * var(--ts)); }
+  .hintcard .lvl { font-size: calc(13px * var(--ts)); }
   .hintcard.flipped { background: var(--gold); cursor: default; transform: none; }
   .hintcard.faded { opacity: .35; cursor: default; }
-  .hintcard .text { font-size: 13px; }
-  .hintcard .who { font-size: 10px; margin-top: 8px; opacity: .75; }
+  .hintcard .text { font-size: calc(13px * var(--ts)); }
+  .hintcard .who { font-size: calc(10px * var(--ts)); margin-top: 8px; opacity: .75; }
   .hintcard.drawing { animation: shake 400ms steps(4) infinite; }
   @keyframes shake { 50% { transform: rotate(2deg); } }
   /* The body scrolls when space runs short; the buttons below it always stay in view. */
@@ -239,11 +248,11 @@
     pointer-events: auto; position: relative; animation: pinDrop 500ms ease-out; }
   #clueCard.pinned .card::before { content: ''; position: absolute; left: 50%; top: -9px; width: 70px; height: 18px;
     transform: translateX(-50%) rotate(2deg); background: #fff8e7cc; box-shadow: 0 1px 0 #0004; }
-  #clueCard.pinned h2 { font-size: 11px; margin: 0; }
+  #clueCard.pinned h2 { font-size: calc(11px * var(--ts)); margin: 0; }
   #clueCard.pinned #clueLead, #clueCard.pinned #clueSwap, #clueCard.pinned .buttons { display: none; }
-  #clueCard.pinned #clueWords { font-size: 12px; margin: 6px 0 2px; }
-  #clueCard.pinned #clueCredit { font-size: 8px; }
-  #clueCard .enlarge { display: none; font-size: 9px; opacity: .7; text-align: right; margin-top: 2px; }
+  #clueCard.pinned #clueWords { font-size: calc(12px * var(--ts)); margin: 6px 0 2px; }
+  #clueCard.pinned #clueCredit { font-size: calc(8px * var(--ts)); }
+  #clueCard .enlarge { display: none; font-size: calc(9px * var(--ts)); opacity: .7; text-align: right; margin-top: 2px; }
   #clueCard.pinned .enlarge { display: block; }
   @keyframes pinDrop { from { transform: translateY(-30px) rotate(-6deg); opacity: 0; } }
   #clueCard .cluePhoto { border: 3px solid var(--paper); margin: 8px 0 2px; }
@@ -254,57 +263,57 @@
   .cluePhoto .shield { position: absolute; left: 0; right: 0; top: 0; bottom: 26px; cursor: default; }
   #clueThumb.icon .cluePhoto { aspect-ratio: auto; height: 44px; background: #0b0d1e no-repeat center / 32px 32px
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff8e7' d='M1 3h9v6H1zM3 2h3v1H3z'/%3E%3Cpath fill='%231b1f3a' d='M4 4h3v4H4z'/%3E%3Cpath fill='%234cf0d4' d='M5 5h1v2H5z'/%3E%3Cpath fill='%23ffd23f' d='M8 4h1v1H8z'/%3E%3C/svg%3E"); }
-  #clueWords { font-size: 18px; line-height: 1.5; color: var(--gold); margin: 12px 0 4px; }
+  #clueWords { font-size: calc(18px * var(--ts)); line-height: 1.5; color: var(--gold); margin: 12px 0 4px; }
   button.link { background: none; border: 0; box-shadow: none; padding: 2px 0; color: var(--paper); opacity: .75;
-    text-decoration: underline; font-size: 11px; cursor: pointer; }
+    text-decoration: underline; font-size: calc(11px * var(--ts)); cursor: pointer; }
   #clueThumb.words .cluePhoto { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff8e7' d='M2 1h6v1h1v8H2z'/%3E%3Cpath fill='%231b1f3a' d='M3 3h5v1H3zM3 5h5v1H3zM3 7h3v1H3z'/%3E%3C/svg%3E"); }
-  #clueCredit { display: block; font-size: 10px; opacity: .7; text-align: right; }
+  #clueCredit { display: block; font-size: calc(10px * var(--ts)); opacity: .7; text-align: right; }
   #clueThumb { position: fixed; left: 12px; bottom: 12px; width: 190px; padding: 0; border: 3px solid var(--paper);
     background: #1b1f3a; color: var(--paper); cursor: zoom-in; box-shadow: var(--shadow); }
-  #clueThumb small { display: block; font-size: 10px; padding: 2px 6px; text-align: left; }
+  #clueThumb small { display: block; font-size: calc(10px * var(--ts)); padding: 2px 6px; text-align: left; }
   #achievements { z-index: 20; background: #0b0d1ed9; }
   #achievements .card { max-width: 460px; width: 100%; max-height: calc(100dvh - 32px); overflow-y: auto; }
   #achList { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 8px; }
   #achList li { display: flex; gap: 12px; align-items: flex-start; padding: 8px 10px; border: 3px solid var(--gold); background: #0004; }
   #achList li .ico { width: 44px; height: 44px; }
   #achList b { display: block; color: var(--gold); font-weight: normal; }
-  #achList small { display: block; font-size: 10px; opacity: .8; margin-top: 2px; }
-  #achList p { margin: 6px 0 2px; font-size: 13px; }
-  #achList i { font-style: normal; font-size: 10px; opacity: .7; }
+  #achList small { display: block; font-size: calc(10px * var(--ts)); opacity: .8; margin-top: 2px; }
+  #achList p { margin: 6px 0 2px; font-size: calc(13px * var(--ts)); }
+  #achList i { font-style: normal; font-size: calc(10px * var(--ts)); opacity: .7; }
   #achList li.locked { border-color: #fff8e733; }
   #achList li.locked .ico, #achList li.locked b { filter: grayscale(1); opacity: .45; }
   #achList li.locked b { color: var(--paper); }
   #achList li.locked small, #achList li.locked p { opacity: .5; }
-  .badge b { display: block; color: var(--gold); font-size: 12px; font-weight: normal; }
-  .badge small { display: block; font-size: 10px; opacity: .8; }
-  .badge em { position: absolute; top: -9px; right: -6px; font-style: normal; font-size: 9px; padding: 1px 4px;
-    background: var(--hot); color: var(--paper); }
+  .badge b { display: block; color: var(--gold); font-size: calc(12px * var(--ts)); font-weight: normal; }
+  .badge small { display: block; font-size: calc(10px * var(--ts)); opacity: .8; }
+  .badge em { position: absolute; top: -9px; right: -6px; font-style: normal; font-size: calc(9px * var(--ts)); padding: 1px 4px;
+    background: var(--hot-deep); color: var(--paper); }
   @keyframes badgeIn { from { transform: scale(.3) rotate(-8deg); opacity: 0; } }
   @media (prefers-reduced-motion: reduce) { .badge { animation: none; } }
-  #results .big { font-size: 34px; color: var(--gold); margin: 4px 0; }
+  #results .big { font-size: calc(34px * var(--ts)); color: var(--gold); margin: 4px 0; }
   #tally td { padding: 4px 0; border-bottom: 2px dashed #fff8e733; }
-  #tally td small { display: block; font-size: 10px; opacity: .7; }
+  #tally td small { display: block; font-size: calc(10px * var(--ts)); opacity: .7; }
   #tally td.pts { text-align: right; color: var(--gold); white-space: nowrap; }
   #tally tr.zero td.pts { color: #fff8e766; }
-  #bigScore { text-align: center; font-size: 56px; color: var(--gold); text-shadow: 4px 4px 0 var(--hot); margin: 6px 0 10px; }
-  #bigScore small { font-size: 20px; color: var(--paper); text-shadow: none; }
+  #bigScore { text-align: center; font-size: calc(56px * var(--ts)); color: var(--gold); text-shadow: 4px 4px 0 var(--hot); margin: 6px 0 10px; }
+  #bigScore small { font-size: calc(20px * var(--ts)); color: var(--paper); text-shadow: none; }
   #results table { width: 100%; border-collapse: collapse; margin: 8px 0; }
   #results td { padding: 2px 0; } #results td:last-child { text-align: right; }
-  #wiki { display: grid; grid-template-columns: 88px 1fr; gap: 10px; margin-top: 10px; font-family: system-ui, sans-serif; font-size: 13px; }
+  #wiki { display: grid; grid-template-columns: 88px 1fr; gap: 10px; margin-top: 10px; font-family: system-ui, sans-serif; font-size: calc(13px * var(--ts)); }
   #wiki img { width: 88px; height: 88px; object-fit: cover; image-rendering: pixelated; border: 2px solid var(--paper); }
   #wiki a { color: var(--gold); }
   .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-  #tutArt { font-size: 15px; line-height: 1.6; margin: 10px 0; padding: 12px; background: #fff8e714; border: 2px dashed #fff8e744; min-height: 92px; }
+  #tutArt { font-size: calc(15px * var(--ts)); line-height: 1.6; margin: 10px 0; padding: 12px; background: #fff8e714; border: 2px dashed #fff8e744; min-height: 92px; }
   #tutArt kbd { margin: 2px; }
-  #legend { position: fixed; left: 12px; bottom: 44px; font-size: 12px; }
+  #legend { position: fixed; left: 12px; bottom: 44px; font-size: calc(12px * var(--ts)); }
   #legend { display: grid; gap: 4px; padding: 8px 10px; }
   #legend span { display: inline-block; width: 26px; height: 6px; margin-right: 8px; vertical-align: middle;
     outline: 2px solid #1b1f3a; }
   #legend span.you { background: #ff5fa2; }
   #legend span.short { background: repeating-linear-gradient(90deg, #4cf0d4 0 7px, transparent 7px 12px); }
   #legend b { color: var(--gold); font-weight: normal; margin-left: 4px; }
-  #legend small { font-size: 9px; opacity: .7; }
-  .routeTag { padding: 2px 6px; font: 11px var(--font); color: #1b1f3a; border: 2px solid #1b1f3a; white-space: nowrap;
+  #legend small { font-size: calc(9px * var(--ts)); opacity: .7; }
+  .routeTag { padding: 2px 6px; font: calc(11px * var(--ts)) var(--font); color: #1b1f3a; border: 2px solid #1b1f3a; white-space: nowrap;
     box-shadow: 2px 2px 0 #1b1f3a; pointer-events: none; }
   .routeTag.you { background: #ff5fa2; } .routeTag.short { background: #4cf0d4; }
   .routeTag.start { background: var(--paper); } .routeTag.zone { background: var(--gold); }
@@ -320,12 +329,12 @@
   #statsView { margin-top: 10px; overflow-y: auto; }
   #statsView dl { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; margin: 8px 0; }
   #statsView dd { margin: 0; color: var(--gold); }
-  #statsView .histogram { display: grid; grid-template-columns: 64px 1fr 24px; gap: 4px 8px; align-items: center; font-size: 11px; }
+  #statsView .histogram { display: grid; grid-template-columns: 64px 1fr 24px; gap: 4px 8px; align-items: center; font-size: calc(11px * var(--ts)); }
   #statsView .histogram i { display: block; min-width: 2px; height: 10px; background: var(--mint); }
   #historyList { min-height: 120px; overflow-y: auto; margin: 10px 0; }
   .historyRow { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; text-align: left;
     margin: 0 0 8px; background: var(--paper); }
-  .historyRow small { grid-column: 1; font-size: 10px; opacity: .75; }
+  .historyRow small { grid-column: 1; font-size: calc(10px * var(--ts)); opacity: .75; }
   .historyRow b { grid-column: 2; grid-row: 1 / 3; color: var(--hot); }
   #historyEmpty { padding: 24px 8px; text-align: center; opacity: .85; }
   @media (max-width: 640px) {
@@ -338,32 +347,32 @@
     #results { top: auto; right: 8px; left: 8px; bottom: max(8px, env(safe-area-inset-bottom)); width: auto;
       max-height: 62dvh; padding: 10px 12px; }
     #resultsHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-    #results .big { font-size: 20px; margin: 2px 0 0; }
-    #targetCat, #modeLabel, #outcome { font-size: 10px; }
-    #bigScore { font-size: 34px; margin: 0; text-shadow: 3px 3px 0 var(--hot); white-space: nowrap; }
-    #bigScore small { font-size: 12px; }
+    #results .big { font-size: calc(20px * var(--ts)); margin: 2px 0 0; }
+    #targetCat, #modeLabel, #outcome { font-size: calc(10px * var(--ts)); }
+    #bigScore { font-size: calc(34px * var(--ts)); margin: 0; text-shadow: 3px 3px 0 var(--hot); white-space: nowrap; }
+    #bigScore small { font-size: calc(12px * var(--ts)); }
     #badges { margin: 2px 0 4px; } .badge { padding: 3px 8px 3px 6px; gap: 6px; } .badge .ico { width: 16px; height: 16px; }
-    .badge b { font-size: 10px; } .badge small { font-size: 9px; }
+    .badge b { font-size: calc(10px * var(--ts)); } .badge small { font-size: calc(9px * var(--ts)); }
     #tally { margin: 4px 0; }
-    #tally td { padding: 2px 0; font-size: 11px; }
+    #tally td { padding: 2px 0; font-size: calc(11px * var(--ts)); }
     #tally td small { display: none; }
-    #stats { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 10px; opacity: .85; margin: 4px 0; }
+    #stats { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: calc(10px * var(--ts)); opacity: .85; margin: 4px 0; }
     #stats tbody, #stats tr { display: contents; }
     #stats td { padding: 0; } #stats td:first-child::after { content: ':'; } #stats td:last-child { text-align: left; }
-    #wiki { grid-template-columns: 1fr; margin-top: 6px; font-size: 12px; }
+    #wiki { grid-template-columns: 1fr; margin-top: 6px; font-size: calc(12px * var(--ts)); }
     #wiki img, #wikiText, #wikiTitle { display: none; }
     #results .buttons { margin-top: 8px; flex-wrap: nowrap; }
-    #results .buttons button { flex: 1; padding: 8px 6px; font-size: 11px; }
+    #results .buttons button { flex: 1; padding: 8px 6px; font-size: calc(11px * var(--ts)); }
   }
   @media (pointer: coarse) { #checkBtn { display: block; } #controlsBtn kbd { display: none; } }
   /* Landscape phones: short screens keep Start in view and squeeze the score sheet. */
   @media (max-height: 500px) {
     #title .rules, #title .controls:not(#difficulty) { display: none; }
     #results { padding: 8px 12px; width: min(340px, 50vw); }
-    #results .big { font-size: 20px; } #bigScore { font-size: 32px; margin: 2px 0; }
+    #results .big { font-size: calc(20px * var(--ts)); } #bigScore { font-size: calc(32px * var(--ts)); margin: 2px 0; }
     #tally td small, #wikiText { display: none; }
-    #hud { padding: 6px 8px; font-size: 11px; }
-    #title h1 { font-size: 24px; }
+    #hud { padding: 6px 8px; font-size: calc(11px * var(--ts)); }
+    #title h1 { font-size: calc(24px * var(--ts)); }
     #title .choice { margin-bottom: 6px; } #title .note { margin-bottom: 6px; }
   }
   /* No keyboard on touch screens: key labels on buttons are just noise. */
@@ -371,24 +380,24 @@
   @media (max-width: 640px), (pointer: coarse) {
     #log { display: none; } #help { display: none; }
     /* Phones: thumb-reach controls along the bottom, Check left and Travel right, compass above Travel. */
-    #hud { min-width: 0; padding: 6px 8px; font-size: 11px; gap: 2px; }
+    #hud { min-width: 0; padding: 6px 8px; font-size: calc(11px * var(--ts)); gap: 2px; }
     #pips i { width: 10px; height: 10px; }
-    #mapBtn { bottom: max(16px, env(safe-area-inset-bottom)); min-height: 52px; font-size: 14px; }
+    #mapBtn { bottom: max(16px, env(safe-area-inset-bottom)); min-height: 52px; font-size: calc(14px * var(--ts)); }
     #mapBtn kbd, #mapBtn small { display: none; }
     #compass { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 64px); right: 14px; width: 48px; height: 48px; }
     #clueThumb { width: 112px; left: 8px; bottom: calc(max(16px, env(safe-area-inset-bottom)) + 66px); }
     #legend { left: 8px; right: 8px; bottom: max(12px, env(safe-area-inset-bottom)); }
     #legendBack { margin-top: 4px; }
-    #clueThumb small { font-size: 8px; padding: 1px 4px; }
-    #needle { font-size: 14px; }
+    #clueThumb small { font-size: calc(8px * var(--ts)); padding: 1px 4px; }
+    #needle { font-size: calc(14px * var(--ts)); }
     #banner { top: auto; bottom: calc(max(16px, env(safe-area-inset-bottom)) + 64px); max-width: min(560px, calc(100vw - 90px));
-      left: 8px; transform: none; font-size: 11px; padding: 6px 8px; text-align: left; }
+      left: 8px; transform: none; font-size: calc(11px * var(--ts)); padding: 6px 8px; text-align: left; }
     /* The map panel: one line of instructions, then Check and Look around as two equal buttons. */
     #mapTitle { top: auto; bottom: max(16px, env(safe-area-inset-bottom)); left: 8px; right: 8px; transform: none;
-      flex-direction: column; align-items: stretch; gap: 8px; text-align: left; font-size: 13px; padding: 10px 12px; }
-    #mapTitle .taps { font-size: 10px; }
+      flex-direction: column; align-items: stretch; gap: 8px; text-align: left; font-size: calc(13px * var(--ts)); padding: 10px 12px; }
+    #mapTitle .taps { font-size: calc(10px * var(--ts)); }
     #mapActions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    #mapActions button { white-space: nowrap; font-size: 12px; padding: 8px 6px; }
+    #mapActions button { white-space: nowrap; font-size: calc(12px * var(--ts)); padding: 8px 6px; }
     #mapActions kbd { display: none; }
     #mapBack, #mapCheck { min-height: 44px; }
     body:has(#mapTitle:not(.hidden)) #compass { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 128px); }
@@ -397,27 +406,27 @@
     #controlsBtn { right: auto; left: 50%; transform: translateX(-50%); bottom: calc(max(16px, env(safe-area-inset-bottom)) + 10px); }
     /* Hint cards: short rows; once one is drawn the other two step aside so its text and the button fit. */
     .hintcard { min-height: 64px; padding: 8px; }
-    .hintcard .back { font-size: 26px; }
+    .hintcard .back { font-size: calc(26px * var(--ts)); }
     .hintcard.faded { display: none; }
-    #hintScreen .lead { font-size: 12px; margin-bottom: 8px; }
+    #hintScreen .lead { font-size: calc(12px * var(--ts)); margin-bottom: 8px; }
     #toGuess { width: 100%; min-height: 48px; }
     body:has(#checkBtn.hidden) #banner { bottom: max(16px, env(safe-area-inset-bottom)); right: 8px; max-width: none; }
     body #pickerBar { gap: 6px 10px; padding: 8px 10px; flex-wrap: wrap; left: 8px; right: 8px; transform: none; max-width: none; }
     #pickerBar > span:first-child { flex-basis: 100%; }   /* title on its own line; search and Back share the next */
-    #pickerBar .note { display: block; margin: 2px 0 0; font-size: 10px; }
-    #pickerBar #pickerTitle { font-size: 13px; }
+    #pickerBar .note { display: block; margin: 2px 0 0; font-size: calc(10px * var(--ts)); }
+    #pickerBar #pickerTitle { font-size: calc(13px * var(--ts)); }
     #pickerBar kbd { display: none; }
     body:has(#pickerBar:not(.hidden)) .maplibregl-ctrl-bottom-right { top: 84px; }
     /* The map credit moves to the top so the bottom buttons and sheets never hide it. */
     .maplibregl-ctrl-bottom-right { top: env(safe-area-inset-top, 0px); bottom: auto; }
   }
 /* On short screens the map picker needs the room: the rules and key list live in "How to play" anyway. */
-.campusPin { font: 11px/1.2 var(--font); text-transform: uppercase; letter-spacing: 0.05em; color: var(--paper);
+.campusPin { font: calc(11px * var(--ts))/1.2 var(--font); text-transform: uppercase; letter-spacing: 0.05em; color: var(--paper);
   background: #1b1f3aee; border: 2px solid var(--paper); box-shadow: 0 3px 0 #0008; padding: 3px 6px; cursor: pointer; white-space: nowrap; }
 .campusPin.home::before { content: '🏠 '; }
 .homeStatus { flex: 1 0 100%; margin: 0; }
 .campusPin.current { color: var(--ink); background: var(--gold); border-color: var(--ink); }
-.campusPin:hover { background: var(--hot); color: #fff; }
+.campusPin:hover { background: var(--hot-deep); color: #fff; }
 #pickerBar { position: fixed; top: calc(12px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
   display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 32px); z-index: 5; }
 #campusFind { position: relative; }
@@ -432,11 +441,11 @@
 #campusResults { position: absolute; top: calc(100% + 6px); left: 0; min-width: 100%; width: max-content; max-width: 320px;
   margin: 0; padding: 4px; list-style: none; z-index: 6; }
 #campusResults.hidden { display: none; }
-#campusResults li { padding: 6px 8px; font-size: 12px; cursor: pointer; white-space: nowrap; }
-#campusResults li small { opacity: .7; margin-left: 6px; font-size: 10px; }
+#campusResults li { padding: 6px 8px; font-size: calc(12px * var(--ts)); cursor: pointer; white-space: nowrap; }
+#campusResults li small { opacity: .7; margin-left: 6px; font-size: calc(10px * var(--ts)); }
 #campusResults li[aria-selected="true"], #campusResults li:hover { background: var(--gold); color: var(--ink); }
 @media (max-width: 640px) { #campusFind { min-width: 0; flex-basis: 140px; } }
-#campusSelect { font: inherit; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; width: 100%;
+#campusSelect { font: inherit; font-size: calc(12px * var(--ts)); text-transform: uppercase; letter-spacing: 0.04em; width: 100%;
   max-width: 100%; padding: 8px 10px; background: #fff8e1; color: #1d2038; border: 2px solid #1d2038;
   box-shadow: 3px 3px 0 rgba(0,0,0,0.35); border-radius: 0; cursor: pointer; }
 #difficulty { align-items: center; }
@@ -496,7 +505,7 @@
 </div>
 <section id="title" class="screen">
   <div class="card panel">
-    <h1>Campus<br>Hot <span class="amp">&amp;</span> Cold</h1>
+    <h1 aria-label="Campuzzle">Campu<span class="zh">z</span><span class="zc">z</span>le</h1>
     <p class="lead"><span id="campusName">Campus</span> · Explore<span id="mascotLine"></span></p>
     <p class="tagline">Find the hidden zone, then guess the building.</p>
     <div class="choice" id="campusChoice" role="radiogroup" aria-label="University"></div>
@@ -534,6 +543,14 @@
   </div>
 </section>
 <button id="clueThumb" class="hidden" aria-label="Show the photo of a building in the zone"><span class="cluePhoto" id="clueThumbPhoto"></span><small>Zone photo</small></button>
+
+<section id="checkConfirm" class="screen hidden" role="alertdialog" aria-modal="true" aria-labelledby="checkConfirmTitle" aria-describedby="checkConfirmText">
+  <div class="card panel">
+    <h2 id="checkConfirmTitle">Use a check here?</h2>
+    <p id="checkConfirmText" class="note"></p>
+    <div class="buttons"><button id="checkConfirmWalk" class="secondary">Walk to the pin</button><button id="checkConfirmYes">Check here</button><button id="checkConfirmNo" class="secondary">Cancel</button></div>
+  </div>
+</section>
 
 <section id="pauseMenu" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
   <div class="card panel">
@@ -574,6 +591,8 @@
         <button class="secondary" data-look="day" role="radio">Day</button>
         <button class="secondary" data-look="night" role="radio">Night</button>
       </div>
+      <div class="choice"><label class="label" for="textSize">Text size</label>
+        <input type="range" id="textSize" min="1" max="1.75" step="0.05" value="1"><small id="textSizeValue">100%</small></div>
       <div class="choice"><span class="label">Sound</span><button class="secondary soundToggle" data-sfx type="button">🔊 Sound on</button></div>
       <div id="difficulty" data-value="normal" class="choice">
         <label class="label" for="difficultySelect">Difficulty</label>
@@ -660,6 +679,8 @@ if (!STATIC) {
   $('statsTab').addEventListener('click', openStats);
 }
 const HEAT_COLORS = { hot: '#ff4d2e', warm: '#ff9f1c', cool: '#4cc9f0', cold: '#6f8cff' };
+// Labels with text on a heat colour: the same hues, deepened where white reads better (all at least 4.5:1).
+const HEAT_CHIPS = { hot: ['#d63a1c', '#ffffff'], warm: ['#ff9f1c', '#1b1f3a'], cool: ['#4cc9f0', '#1b1f3a'], cold: ['#4a63d8', '#ffffff'] };
 const TREND_TEXT = { first: '', warmer: '▲ Warmer', same: '■ Same', colder: '▼ Colder' };
 // About 30 seconds from one edge of campus to the other. Java's Expedition.TRAVEL_SPEED matches WALK_SPEED.
 const WALK_SPEED = 47, BACK_SPEED = 16, TURN_RATE = 190, AUTOPILOT_SPEED = 47;
@@ -765,7 +786,10 @@ function segmentClear(a, b) {
 // ---------- state ----------
 let pack, map, buildings = new Map(), named = [], labelled = [], landmarkBuildings = [];
 /** What a building is called on the map: its name, else a pack label (another OSM name, a business inside). */
-const labelOf = b => b.name || b.label;
+const labelOf = b => b.partOf == null && (b.name || b.label);   // a building's other parts share its one label
+/** The building a footprint belongs to: one building mapped as several outlines (wings) is one building. */
+const whole = id => buildings.get(id)?.partOf ?? id;
+const partsOf = new Map();   // main building ID → its other parts' IDs
 /** The guess tooltip: the name, else the label and address ("123 College Street", "House on Huron Street"). */
 const tipOf = b => b?.name || [b?.label, b?.address].filter(Boolean).join(' · ') || 'Building';
 const game = {
@@ -1944,6 +1968,13 @@ function addGameLayers() {
   map.addSource('pulses', { type: 'geojson', data: fc([]) });
   map.addLayer({ id: 'pulses', type: 'line', source: 'pulses', paint: { 'line-color': ['get', 'color'],
     'line-opacity': ['get', 'o'], 'line-width': ['get', 'w'] } });
+  // The third miss's radar: the quarter of the compass the zone is in (Expedition.directionAfter), not one exact way.
+  map.addSource('radar', { type: 'geojson', data: fc([]) });
+  map.addLayer({ id: 'radar-fill', type: 'fill', source: 'radar', filter: ['==', ['get', 'kind'], 'area'],
+    paint: { 'fill-color': '#ffd23f', 'fill-opacity': 0.24 } });
+  map.addLayer({ id: 'radar-lines', type: 'line', source: 'radar', filter: ['!=', ['get', 'kind'], 'area'],
+    paint: { 'line-color': '#ffd23f', 'line-width': ['match', ['get', 'kind'], 'sweep', 4, 'edge', 3, 2],
+      'line-opacity': ['match', ['get', 'kind'], 'sweep', 0.9, 'edge', 0.8, 0.45] } });
   map.addSource('check-rings', { type: 'geojson', data: fc([]) });
   map.addLayer({ id: 'check-rings', type: 'line', source: 'check-rings', paint: { 'line-color': ['get', 'color'], 'line-width': 4 } });
 
@@ -1989,9 +2020,10 @@ const tinted = new Map();
 function refreshHighlights() {
   const want = new Map();
   for (const id of game.zoneBuildings) {
-    if (id !== game.target) want.set(id, game.guessed.has(id) ? '#4a5578' : id === game.hover ? '#fff3b0' : '#8fe0cc');
+    const w = whole(id);
+    if (w !== game.target) want.set(id, game.guessed.has(w) ? '#4a5578' : w === game.hover ? '#fff3b0' : '#8fe0cc');
   }
-  if (game.target != null) want.set(game.target, '#ffd23f');
+  if (game.target != null) for (const id of [game.target, ...(partsOf.get(game.target) || [])]) want.set(id, '#ffd23f');
   for (const id of tinted.keys()) if (!want.has(id)) tintBuilding(id, null);
   for (const [id, color] of want) if (tinted.get(id) !== color) tintBuilding(id, color);
   tinted.clear();
@@ -2018,14 +2050,13 @@ function placeCheckLabels() {
     const lift = game.mapView ? 14 : 8.5 * ppm * Math.sin(pitch) + 10;
     el.textContent = check.label + (i === warmest && checkList.length > 1 ? ' ★ warmest' : '');
     el.classList.toggle('warmest', i === warmest && checkList.length > 1);
-    if (check.direction) {   // an arrow pointing the way, turned with the map
+    if (check.direction) {   // the quarter the radar covers, by name (no arrow: it isn't one exact way)
       const arrow = document.createElement('span');
       arrow.className = 'arrow';
-      arrow.textContent = '↑ ' + check.direction[0].toUpperCase();
-      arrow.style.transform = `rotate(${COMPASS[check.direction] - map.getBearing()}deg)`;
+      arrow.textContent = ' · ' + check.direction[0].toUpperCase();
       el.append(arrow);
     }
-    el.style.background = check.color; el.style.display = '';
+    el.style.background = check.chipBg; el.style.color = check.chipFg; el.style.display = '';
     el.style.transform = `translate(${Math.round(p.x + (game.mapView ? 12 : -14))}px, ${Math.round(p.y - lift)}px)`;
   });
 }
@@ -2443,7 +2474,7 @@ async function syncPosition() {
 // Entering the zone isn't announced: a check inside it finds it. With no checks left, Space (pressed twice)
 // makes one final search that either finds the zone or ends the round.
 const COMPASS = { north: 0, east: 90, south: 180, west: 270 };
-/** What a check means, said first: a direction after the first miss, then warmer or colder. Degrees come second. */
+/** What a check means, said first: a direction after the third miss, otherwise warmer or colder. Degrees come second. */
 function checkHeadline(b) {
   const heat = b.heat[0].toUpperCase() + b.heat.slice(1);
   if (b.direction) return `${heat} · Search ${b.direction} from here`;
@@ -2505,7 +2536,8 @@ async function doCheck() {
 const markerFeatures = [], ringFeatures = [], checkDots = [], checkList = [];
 function addCheckMarker(point, heat, number, text, direction, temperature) {
   const color = HEAT_COLORS[heat] || '#ffd23f';
-  checkList.push({ point, color, label: `#${number} ${text}`, direction, temperature });
+  const [chipBg, chipFg] = HEAT_CHIPS[heat] || ['#ffd23f', '#1b1f3a'];
+  checkList.push({ point, color, chipBg, chipFg, label: `#${number} ${text}`, direction, temperature });
   // A thin flagpole with a heat-coloured flag, so it never hides the avatar standing at the spot.
   markerFeatures.push(box(point, 0, -0.3, 0.3, -0.3, 0.3, 0, 8, '#fff8e7'), box(point, 0, 0.3, 3.2, -0.25, 0.25, 5.6, 7.8, color));
   ringFeatures.push({ type: 'Feature', properties: { color }, geometry: { type: 'LineString', coordinates: circle(point, 9, 24) } });
@@ -2709,6 +2741,40 @@ function zoneBurst(zone) {
  * A correct guess: the strongest effect. Gold sparks burst from the roof and fall, rings spread from the building, and
  * a glow column rises with the beacon (additive light, the only bloom-like effect besides lamps).
  */
+/**
+ * A point on the building's roof: the area centroid of its largest footprint, worked out in local metres (raw
+ * longitudes and latitudes lose precision), or, for an L- or U-shaped building whose centroid falls outside it, the
+ * middle of the widest stretch of footprint across that line. A building's stored point can sit beside it.
+ */
+function roofPoint(b) {
+  if (!b?.outline?.length) return null;
+  const area = ring => { let a = 0; for (let i = 1; i < ring.length; i++) a += ring[i - 1][0] * ring[i][1] - ring[i][0] * ring[i - 1][1]; return a / 2; };
+  const polygon = b.outline.map(p => p[0]).map(ring => {
+    const [ox, oy] = ring[0];
+    return { ox, oy, pts: ring.map(([x, y]) => [(x - ox) * M_LON, (y - oy) * M_LAT]) };
+  }).sort((p, q) => Math.abs(area(q.pts)) - Math.abs(area(p.pts)))[0];
+  const pts = polygon.pts;
+  let a = 0, cx = 0, cy = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, y0] = pts[i - 1], [x1, y1] = pts[i], c = x0 * y1 - x1 * y0;
+    a += c; cx += (x0 + x1) * c; cy += (y0 + y1) * c;
+  }
+  let x = a ? cx / (3 * a) : pts[0][0], y = a ? cy / (3 * a) : pts[0][1];
+  const inside = (px, py) => { let c = false; for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const [xi, yi] = pts[i], [xj, yj] = pts[j];
+    if ((yi > py) !== (yj > py) && px < (xj - xi) * (py - yi) / (yj - yi) + xi) c = !c; } return c; };
+  if (!inside(x, y)) {   // the widest run of footprint along this latitude
+    const xs = [];
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const [xi, yi] = pts[i], [xj, yj] = pts[j];
+      if ((yi > y) !== (yj > y)) xs.push((xj - xi) * (y - yi) / (yj - yi) + xi);
+    }
+    xs.sort((m, n) => m - n);
+    let best = -1;
+    for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > best) { best = xs[i + 1] - xs[i]; x = (xs[i] + xs[i + 1]) / 2; }
+  }
+  return [polygon.ox + x / M_LON, polygon.oy + y / M_LAT];
+}
 function celebrate(centre, roof) {
   pulse(centre, '#ffd23f', 6, 60, 1000, 9);
   pulse(centre, '#fff3b0', 6, 45, 1000, 5, 200);
@@ -2784,17 +2850,13 @@ function onPreviewPin(point) {
   return Math.abs(point.x - pin.x) <= 32 && point.y >= pin.top - 32 && point.y <= pin.foot + 24;
 }
 /**
- * The pin as a 3D object (a dark post, a gold diamond and a pale cap), and after the first missed check a gold arrow
- * on the ground there, pointing the way the reading said to search.
+ * The pin as a 3D object (a dark post, a gold diamond and a pale cap). The direction hint is a radar (setRadar).
  */
 function drawPin(lift = 0) {
-  const p = game.preview, a = game.arrow, parts = [];
+  const p = game.preview, parts = [];
   if (p) parts.push(box(p, 0, -0.5, 0.5, -0.5, 0.5, lift, lift + PIN_HEIGHT - 2.5, '#1b1f3a'),
     box(p, 45, -1.8, 1.8, -1.8, 1.8, lift + PIN_HEIGHT - 3, lift + PIN_HEIGHT + 0.6, '#ffd23f'),
     box(p, 45, -1, 1, -1, 1, lift + PIN_HEIGHT + 0.6, lift + PIN_HEIGHT + 1.8, '#fff8e7'));
-  // Floating above head height, so walls and trees nearby can't hide it.
-  if (a) parts.push(box(a.point, a.bearing, -1.2, 1.2, 4, 18, 6, 7.2, '#ffd23f'),
-    ...[[5, 18, 21], [3.5, 21, 24], [2, 24, 27], [0.8, 27, 29]].map(([w, y0, y1]) => box(a.point, a.bearing, -w, w, y0, y1, 6, 7.2, '#ffd23f')));
   map.getSource('pin').setData(fc(parts));
   placePreview();
 }
@@ -2973,8 +3035,8 @@ function setHover(id) {
 function onHover(e) {
   if (game.phase !== 'guess') return;
   const f = e.features[0];
-  if (!f || !game.zoneBuildings.has(f.id) || game.guessed.has(f.id)) { setHover(null); $('tip').classList.add('hidden'); map.getCanvas().style.cursor = ''; return; }
-  setHover(f.id);
+  if (!f || !game.zoneBuildings.has(f.id) || game.guessed.has(whole(f.id))) { setHover(null); $('tip').classList.add('hidden'); map.getCanvas().style.cursor = ''; return; }
+  setHover(whole(f.id));
   map.getCanvas().style.cursor = 'pointer';
   const tip = $('tip');
   tip.textContent = tipOf(buildings.get(f.id));
@@ -2986,9 +3048,9 @@ async function onBuildingClick(e) {
   if (game.phase !== 'guess' || game.busy) return;
   if (game.justDragged) { game.justDragged = false; return; }  // that was a look-around drag, not a guess
   const f = e.features[0];
-  if (!f || !game.zoneBuildings.has(f.id) || game.guessed.has(f.id)) return;
+  if (!f || !game.zoneBuildings.has(f.id) || game.guessed.has(whole(f.id))) return;
   // Touch screens have no hover: the first tap picks a building and shows its name, a second tap guesses it.
-  if (TOUCH && game.hover !== f.id) {
+  if (TOUCH && game.hover !== whole(f.id)) {
     onHover(e);
     const tip = $('tip');
     tip.textContent += ' · tap again to guess';
@@ -3000,7 +3062,7 @@ async function onBuildingClick(e) {
   try {
     const r = await api('guess', { buildingId: f.id });
     if (r.status !== 200) { toast('Hmm', 'cold', r.body.error); return; }
-    game.guessed.add(f.id);
+    game.guessed.add(whole(f.id));
     game.hover = null;
     $('tip').classList.add('hidden');
     refreshHighlights();
@@ -3032,12 +3094,13 @@ async function finish(result, saveError) {
       geometry: { type: 'Polygon', coordinates: [circle(result.zone.centre, result.zone.radius, 64)] } }]));
   }
   game.mapView = false; hide('mapTitle'); hide('hud'); hide('compass'); hide('checkBtn');
-  game.zoneBuildings = new Set([...game.zoneBuildings].filter(id => game.guessed.has(id)));
+  game.zoneBuildings = new Set([...game.zoneBuildings].filter(id => game.guessed.has(whole(id))));
   refreshHighlights();
   const roof = buildings.get(t.buildingId)?.height || 10;
-  map.getSource('beacon').setData(fc([box(t.centre, 0, -3, 3, -3, 3, roof + 1, roof + 120, '#ffd23f')]));
+  const top = roofPoint(buildings.get(t.buildingId)) || t.centre;   // on the building itself, not its stored point
+  map.getSource('beacon').setData(fc([box(top, 0, -3, 3, -3, 3, roof + 1, roof + 120, '#ffd23f')]));
   toast(result.won ? 'FOUND IT!' : 'IT WAS…', result.won ? 'hot' : 'cool', t.name);
-  if (result.won) { celebrate(t.centre, roof); flashVignette('#ffd23f'); sound('guess-right'); } else sound('round-lost');
+  if (result.won) { celebrate(top, roof); flashVignette('#ffd23f'); sound('guess-right'); } else sound('round-lost');
   for (const id of [...sounds.loops.keys()]) stopLoop(id, 1.5);
   // Look down steeply so the gold roof shows even when taller neighbours stand in front.
   await flyTo({ center: t.centre, zoom: 18.2, pitch: 48, bearing: (game.camBearing + 40) % 360, duration: 3200 });
@@ -3528,7 +3591,7 @@ const TUTORIAL = [
   ['Drop a pin, walk there', 'Click the ground → a pin · click the pin again → walk there',
     "Click the ground to drop a gold pin, then click the pin again (or double-click) to walk there. Clicking somewhere else just moves the pin; dragging to look around never moves you. Each walk counts as the shortest route there. For longer trips, open the map (M) and do the same. Esc (or Menu) pauses: controls, sound, or quit to the main menu."],
   ['Check the temperature', '<kbd>Space</kbd> or Check this spot<br><span style="color:#6f8cff">Cold · Search east from here</span><br><span style="color:#ff9f1c">Warmer · Closer to the zone</span>',
-    "You have 6 checks on Normal (8 on Easy, 4 on Hard). Your first miss points the way: a gold arrow floats over that spot and the compass marks the direction. After that each check says warmer (closer to the zone) or colder (farther), and the warmest is starred on the map. A check reaches 15 m around you. Out of checks? Your next check is a final search."],
+    "You have 6 checks on Normal (8 on Easy, 4 on Hard). Your third check, if it misses, points the way: a gold radar on the ground covers the quarter of the compass the zone is in, and the compass marks that way. After that each check says warmer (closer to the zone) or colder (farther), and the warmest is starred on the map. A check reaches 15 m around you. Out of checks? Your next check is a final search."],
   ['Pick a hint blind', 'EASY ×1 what you can see<br>NORMAL ×1.5 what students know<br>HARD ×2 campus history',
     "In the zone, choose a face-down hint card. Harder hints are worth more. Then click the building you think it is. You get 3 guesses."],
   ['Score out of 1000', 'Route up to 400 (full at 80% efficiency) · guess 250/100/25<br>hint bonus up to +250 · checks saved up to 100',
@@ -3540,7 +3603,7 @@ const TUTORIAL_TOUCH = {
   1: ['Tap the ground → a pin · tap the pin again → walk there',
     "Tap the ground to drop a gold pin, then tap the pin again (or double-tap) to walk there. Tapping somewhere else just moves the pin; dragging and pinching never move you. Each walk counts as the shortest route there. For longer trips, open the map and do the same."],
   2: ['Check this spot<br><span style="color:#6f8cff">Cold · Search east from here</span><br><span style="color:#ff9f1c">Warmer · Closer to the zone</span>',
-    "You have 6 checks on Normal (8 on Easy, 4 on Hard). Your first miss points the way: a gold arrow floats over that spot and the compass marks the direction. After that each check says warmer (closer to the zone) or colder (farther), and the warmest is starred on the map. A check reaches 15 m around you. Out of checks? Your next check is a final search."],
+    "You have 6 checks on Normal (8 on Easy, 4 on Hard). Your third check, if it misses, points the way: a gold radar on the ground covers the quarter of the compass the zone is in, and the compass marks that way. After that each check says warmer (closer to the zone) or colder (farther), and the warmest is starred on the map. A check reaches 15 m around you. Out of checks? Your next check is a final search."],
 };
 let tutorialStep = 0;
 function showTutorial(step) {
@@ -3601,7 +3664,7 @@ const LocalRules = (() => {
     normal: { checks: 6, zoneRadius: 90, minStartDistance: 450, maxStartDistance: 900 },
     hard: { checks: 4, zoneRadius: 75, minStartDistance: 475, maxStartDistance: 800 },
   };
-  const RADIUS = PRESETS.normal.zoneRadius, GUESSES = 3, GUESS_POINTS = [250, 100, 25], FULL_ROUTE = 0.8;
+  const RADIUS = PRESETS.normal.zoneRadius, GUESSES = 3, DIRECTION_CHECK = 3, GUESS_POINTS = [250, 100, 25], FULL_ROUTE = 0.8;
   const MULT = { easy: 1, normal: 1.5, hard: 2 };
   // Mirrors Expedition.ZONE_GROWTH and MAX_ZONE_RADIUS: a zone grows only where 90 m offers no real choice.
   const ZONE_GROWTH = 20, MAX_ZONE_RADIUS = 150;
@@ -3933,8 +3996,8 @@ const LocalRules = (() => {
     // The trend follows the readings, so it never says more than the temperature does (Expedition.check).
     const trend = !last ? 'first' : temperature === last.temperature ? 'same' : temperature > last.temperature ? 'warmer' : 'colder';
     round.checks.push({ point: here, heat, trend, metres: d, temperature });
-    // After the first miss only: a broad direction (a quarter of the compass) towards the zone (Expedition.directionAfter).
-    const direction = last ? undefined : ['north', 'east', 'south', 'west'][Math.round(bearingOf(here, round.zone.centre) / 90) % 4];
+    // After the third miss only: a broad direction (a quarter of the compass) towards the zone (Expedition.directionAfter).
+    const direction = round.checks.length !== DIRECTION_CHECK ? undefined : ['north', 'east', 'south', 'west'][Math.round(bearingOf(here, round.zone.centre) / 90) % 4];
     return ok({ type: 'checked', point: here, heat, trend, number: round.checks.length, temperature, direction,
       change: last ? temperature - last.temperature : null, checksRemaining: round.settings.checks - round.checks.length, finalSearch: false, zoneFound: false });
   }
@@ -4047,9 +4110,10 @@ const LocalRules = (() => {
     if (round.stage === 'finished') return fail('This round is over.');
     if (round.stage !== 'identify') return fail('Check inside the zone to find it first.');
     if (!round.hint) return fail('Choose a hint first.');
-    const b = buildings.get(body.buildingId);
-    if (!b) return fail('Unknown building.');
-    if (!inZone(round.zone, b.center)) return fail('That building is outside the zone.');
+    const clicked = buildings.get(body.buildingId);
+    if (!clicked) return fail('Unknown building.');
+    if (!inZone(round.zone, clicked.center)) return fail('That building is outside the zone.');
+    const b = buildings.get(whole(clicked.id));   // a wing or other part counts as the building (CampusMap.whole)
     if (round.guesses.includes(b.id)) return fail('You already guessed that building.');
     round.guesses.push(b.id);
     round.won = b.id === round.building.id;
@@ -4179,6 +4243,17 @@ const LocalRules = (() => {
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private mode: fine */ } },
   remove: k => { try { localStorage.removeItem(k); } catch (e) { /* private mode: fine */ } } };
+/** Text size (Settings): scales every font in the page, kept between visits. */
+function setTextSize(value) {
+  const size = Math.min(1.75, Math.max(1, Number(value) || 1));
+  document.documentElement.style.setProperty('--ts', size);
+  $('textSize').value = size;
+  $('textSizeValue').textContent = `${Math.round(size * 100)}%`;
+  $('textSize').setAttribute('aria-valuetext', `${Math.round(size * 100)} percent`);
+  return size;
+}
+setTextSize(store.get('textSize'));
+$('textSize').addEventListener('input', e => store.set('textSize', setTextSize(e.target.value)));
 let campusIndex = [], chosenMode = store.get('mode') || 'daily', difficultyOptions = [];
 /** The player's home university: what the game opens on (and the daily they play) unless they visit another. */
 const homeCampus = () => store.get('home') || store.get('campus');   // 'campus' = the older single setting
@@ -4606,7 +4681,7 @@ function coachEvent(event, b) {
   else if (event === 'previewed') coach(game.checkCount ? 4 : 2, `${tap} the pin again to walk there. (${tap} somewhere else to move the pin.)`);
   else if (event === 'moved') coach(game.checkCount ? 4 : 3, game.checkCount ? `Now ${check} again: warmer or colder?`
     : `Now ${check}. The temperature says how close you are to the zone.`);
-  else if (event === 'checked' && b.direction) coach(4, `${b.heat[0].toUpperCase() + b.heat.slice(1)}: still far from the zone. Search ${b.direction}: follow the gold arrow over the check spot (the gold "${b.direction[0].toUpperCase()}" on the compass shows it too). Drag to turn that way, drop a pin and walk there.`);
+  else if (event === 'checked' && b.direction) coach(4, `${b.heat[0].toUpperCase() + b.heat.slice(1)}: still far from the zone. Search ${b.direction}: the zone is somewhere in the gold radar from this spot (the gold "${b.direction[0].toUpperCase()}" on the compass shows that way too). Drag to turn that way, drop a pin and walk there.`);
   else if (event === 'checked') coach(4, b.trend === 'warmer' ? 'Warmer: closer to the zone. Keep going that way, then check again.'
     : 'Colder: farther from the zone. Head back past your warmest check (★) and try another way.');
   else if (event === 'zone') coach(5, 'Zone found! The temperature led you to the zone, not to the building. Now pick a hint card: harder hints score more.');
@@ -4778,10 +4853,59 @@ function renderHud() {
 const clock = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 // ---------- UI helpers ----------
-/** The way the first missed check pointed, marked on the compass until the zone is found. */
+/**
+ * Space checks the temperature, but it's easy to press when you meant to walk: with a pin dropped and not walked to,
+ * or standing where you last checked, it asks first. The question only takes clicks, Tab and Enter (never Space).
+ */
+function spaceCheck() {
+  const last = checkList[checkList.length - 1];
+  const sameSpot = last && game.pos && distOf(last.point, game.pos) < 3;
+  if (!game.preview && !sameSpot) { doCheck(); return; }
+  if (game.phase !== 'walk' || game.travelling || game.checking) return;
+  $('checkConfirmText').textContent = game.preview
+    ? "You've dropped a pin but haven't walked there yet. Checking now uses one of your checks where you're standing."
+    : "You already checked this spot. Checking again uses another check and tells you the same thing.";
+  $('checkConfirmWalk').classList.toggle('hidden', !game.preview);
+  game.keys = {};
+  show('checkConfirm');
+  (game.preview ? $('checkConfirmWalk') : $('checkConfirmNo')).focus();
+}
+function closeCheckConfirm() { hide('checkConfirm'); }
+$('checkConfirmYes').addEventListener('click', () => { closeCheckConfirm(); doCheck(); });
+$('checkConfirmNo').addEventListener('click', closeCheckConfirm);
+$('checkConfirmWalk').addEventListener('click', () => { closeCheckConfirm(); if (game.preview) travelTo(game.preview); });
+// A focused button would also fire on Space's keyup; the question ignores Space entirely.
+addEventListener('keyup', e => { if (e.code === 'Space' && !$('checkConfirm').classList.contains('hidden')) e.preventDefault(); }, true);
+/**
+ * Draws the radar for the third miss: a 90° wedge from the check spot, centred on the compass point (the zone is
+ * within 45° of it), reaching a little past the distance the temperature suggests. A sweep line moves across it
+ * unless the player prefers reduced motion.
+ */
+let radarTimer = null;
+function setRadar(radar) {
+  clearInterval(radarTimer); radarTimer = null;
+  const source = map?.getSource('radar');
+  if (!source) return;
+  if (!radar) { source.setData(fc([])); return; }
+  const temperature = checkList.find(c => c.point === radar.point)?.temperature;
+  const reach = Math.min(1100, Math.max(220, temperature == null ? 600 : (40 - temperature) * 20 + 140));
+  const arc = (r, from, to, n = 24) => Array.from({ length: n + 1 }, (_, i) => offsetPt(radar.point, from + (to - from) * i / n, r));
+  const lo = radar.bearing - 45, hi = radar.bearing + 45;
+  const line = (kind, coordinates) => ({ type: 'Feature', properties: { kind }, geometry: { type: 'LineString', coordinates } });
+  const still = [
+    { type: 'Feature', properties: { kind: 'area' }, geometry: { type: 'Polygon', coordinates: [[radar.point, ...arc(reach, lo, hi), radar.point]] } },
+    line('edge', [radar.point, offsetPt(radar.point, lo, reach)]), line('edge', [radar.point, offsetPt(radar.point, hi, reach)]),
+    line('edge', arc(reach, lo, hi)), line('ring', arc(reach / 3, lo, hi, 12)), line('ring', arc(reach * 2 / 3, lo, hi, 16))];
+  const draw = angle => source.setData(fc(angle == null ? still : [...still, line('sweep', [radar.point, offsetPt(radar.point, angle, reach)])]));
+  if (calm()) { draw(null); return; }
+  let t = 0;
+  draw(lo);
+  radarTimer = setInterval(() => { t = (t + 1) % 80; const u = t < 40 ? t / 40 : (80 - t) / 40; draw(lo + 90 * u); }, 50);
+}
+/** The way the third missed check pointed, marked on the compass until the zone is found. */
 function setCompassHint(direction, from) {
   game.compassHint = direction ? COMPASS[direction] : null;
-  game.arrow = direction && from ? { point: from, bearing: COMPASS[direction] } : null;
+  setRadar(direction && from ? { point: from, bearing: COMPASS[direction] } : null);
   drawPin();
   $('compassHint').textContent = direction ? direction[0].toUpperCase() : '';
   $('compassHint').classList.toggle('hidden', !direction);
@@ -4887,6 +5011,11 @@ function fitBounds(bounds, options) {
 const KEYMAP = { KeyW: 'fwd', KeyS: 'back', KeyA: 'strafeLeft', KeyD: 'strafeRight', KeyQ: 'down', KeyE: 'up',
   ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'tiltUp', ArrowDown: 'tiltDown' };
 addEventListener('keydown', e => {
+  if (!$('checkConfirm').classList.contains('hidden')) {   // buttons, Tab and Enter only: Space did this by accident
+    if (e.code === 'Space') e.preventDefault();
+    else if (e.code === 'Escape') closeCheckConfirm();
+    return;
+  }
   if (e.code === 'Escape' && !$('tutorial').classList.contains('hidden')) { closeTutorial(); return; }
   if (!$('achievements').classList.contains('hidden')) { if (e.code === 'Escape') closeAchievements(); return; }
   if (!$('settings').classList.contains('hidden')) { if (e.code === 'Escape') closeSettings(); return; }
@@ -4900,7 +5029,7 @@ addEventListener('keydown', e => {
   if (game.phase === 'walk') {
     if (e.code === 'KeyM' && !e.repeat) { toggleMapView(); e.preventDefault(); return; }
     if (e.code === 'Escape') { if (game.mapView) toggleMapView(false); else openMenu(); return; }
-    if (e.code === 'Space' && !e.repeat) { doCheck(); e.preventDefault(); return; }
+    if (e.code === 'Space' && !e.repeat) { e.preventDefault(); spaceCheck(); return; }
     if (game.mapView) return;
   }
   if (e.code === 'Escape' && ROUND_PHASES.has(game.phase) && $('hintScreen').classList.contains('hidden')) { openMenu(); return; }
@@ -4949,7 +5078,7 @@ $('shareBtn').addEventListener('click', async () => {
   const heat = { hot: '🟥', warm: '🟧', cool: '🟦', cold: '⬜', zone: '🟨' };
   const checks = r.checks.map(c => heat[c.heat] || '⬜').join('');
   const guesses = '❌'.repeat(Math.max(0, r.guessesUsed - (r.won ? 1 : 0))) + (r.won ? '✅' : '');
-  const title = game.mode === 'daily' ? `Campus Hot & Cold · ${$('campusName').textContent} daily ${game.date}` : 'Campus Hot & Cold';
+  const title = game.mode === 'daily' ? `Campuzzle · ${$('campusName').textContent} daily ${game.date}` : 'Campuzzle';
   const badges = (game.shownBadges || []).map(a => `${ACHIEVEMENTS.find(x => x.id === a.id)?.share || '🏅'} ${a.title}`).join(' · ');
   const text = `${title}\n${r.score.total}/1000 · ${r.hintLevel || 'no'} hint\nChecks ${checks}\nGuesses ${guesses}\n${badges ? badges + '\n' : ''}${location.origin + location.pathname}`;
   try { await navigator.clipboard.writeText(text); toast('COPIED', 'warm', 'Paste it to your friends.'); }
@@ -4976,7 +5105,9 @@ for (const card of document.querySelectorAll('.hintcard')) {
     b.category = categories.get(b.id);
     buildings.set(b.id, b);
   }
-  named = pack.buildings.filter(b => b.name);
+  partsOf.clear();
+  for (const b of pack.buildings) if (b.partOf != null) partsOf.set(b.partOf, [...(partsOf.get(b.partOf) || []), b.id]);
+  named = pack.buildings.filter(b => b.name && b.partOf == null);
   labelled = pack.buildings.filter(labelOf);
   if (pack.mascot) $('mascotLine').textContent = ` · Play as ${pack.mascot.name}`
     + (mascotNamesItself(pack.mascot) ? '' : ` the ${pack.mascot.species}`);
