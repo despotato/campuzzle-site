@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Campuzzle</title>
 <!-- Favicon: a 16x16 pixel thermometer, cold blue on top, hot red at the bulb. -->
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22 shape-rendering=%22crispEdges%22%3E%3Crect x=%220%22 y=%220%22 width=%2216%22 height=%2216%22 fill=%22%231b1f3a%22/%3E%3Crect x=%223%22 y=%225%22 width=%229%22 height=%229%22 fill=%22%23ffd23f%22/%3E%3Crect x=%226%22 y=%222%22 width=%223%22 height=%223%22 fill=%22%23ffd23f%22/%3E%3Crect x=%2212%22 y=%228%22 width=%223%22 height=%223%22 fill=%22%23ffd23f%22/%3E%3Crect x=%225%22 y=%227%22 width=%222%22 height=%222%22 fill=%22%23ff4d2e%22/%3E%3Crect x=%228%22 y=%2210%22 width=%222%22 height=%222%22 fill=%22%236f8cff%22/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%231b1f3a'/%3E%3Cg shape-rendering='crispEdges'%3E%3Crect x='3' y='5' width='9' height='9' fill='%23ffd23f'/%3E%3Crect x='6' y='2' width='3' height='3' fill='%23ffd23f'/%3E%3Crect x='12' y='8' width='3' height='3' fill='%23ffd23f'/%3E%3Crect x='5' y='7' width='2' height='2' fill='%23ff4d2e'/%3E%3Crect x='8' y='10' width='2' height='2' fill='%236f8cff'/%3E%3C/g%3E%3C/svg%3E">
 <meta name="description" content="Campuzzle: find the hidden zone on a real 3D campus, then name the building. A daily geography puzzle for Canadian universities.">
 <meta name="theme-color" content="#1b1f3a">
 <meta property="og:title" content="Campuzzle">
@@ -135,6 +135,7 @@
   #compassHint.hidden { display: none; }
   #compass.radarOn { cursor: pointer; }
   #radarCard .card { text-align: center; max-width: 360px; }
+  #radarCard .buttons { justify-content: center; }
   #radarScreen { display: block; width: 264px; height: 264px; max-width: 70vw; max-height: 70vw; margin: 8px auto; image-rendering: pixelated; }
   #mapCheck:disabled { opacity: .5; }
   @keyframes fill { to { width: 100%; } }
@@ -153,9 +154,7 @@
   /* Title screen: compact and roomy. A narrower card with real padding, Start and practice side by side. */
   #title .card { max-width: 460px; padding: 22px 26px; }
   #title .tagline { margin: -4px 0 14px; font-size: calc(12px * var(--ts)); opacity: .8; }
-  #title #campusChoice { align-items: center; gap: 6px; margin-bottom: 12px; }
   #title #campusChoice .homeStatus { margin: 0 4px 0 0; flex-basis: 100%; }
-  #title #campusChoice button, #title #modeChoice button { font-size: calc(11px * var(--ts)); padding: 5px 9px; box-shadow: 0 3px 0 var(--ink); }
   #title .startRow { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 14px; }
   #title .startRow button { padding: 8px 14px; font-size: calc(14px * var(--ts)); }
   #title #startBtn { flex: 1 1 auto; font-size: calc(16px * var(--ts)); }
@@ -202,7 +201,6 @@
   #title .startRow #viewDailyResult { grid-column: 1 / -1; order: 3; }
   @media (max-width: 640px) {
     #title .card { padding: 18px 18px; }
-    #title #campusChoice button, #title .titleMore button { font-size: calc(10px * var(--ts)); padding: 5px 7px; }
     #title .titleMore { gap: 6px; flex-wrap: nowrap; }
     #title .titleMore button { flex: 1 1 auto; }
     #title .startRow button { font-size: calc(12px * var(--ts)); padding: 8px 4px; }
@@ -214,6 +212,7 @@
   #textSize { accent-color: var(--gold); width: 180px; }
   .choice small { font-size: calc(10px * var(--ts)); opacity: .75; }
   .note { font-size: calc(11px * var(--ts)); margin: 0 0 12px; opacity: .85; }
+  #weatherNote a { color: var(--gold); }
   #modeLabel { font-size: calc(11px * var(--ts)); color: var(--mint); margin-bottom: 4px; }
   #cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
   .hintcard { aspect-ratio: 3 / 4; display: grid; place-items: center; text-align: center; padding: 10px; background: var(--paper);
@@ -463,16 +462,6 @@
 #difficulty { align-items: center; }
 #difficultySelect { font: inherit; padding: 5px 8px; background: #fff8e1; color: #1d2038; border: 2px solid #1d2038; }
 #difficultyHelp { flex-basis: 100%; }
-#campusGuide { position: fixed; inset: 12px; z-index: 21; max-width: 760px; width: calc(100% - 24px); max-height: calc(100dvh - 24px);
-  margin: auto; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
-#guideHead { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-#guideContent { display: grid; grid-template-columns: minmax(180px, 0.8fr) minmax(220px, 1.2fr); gap: 12px; min-height: 0; overflow: hidden; }
-#guideList { overflow: auto; }
-#guideList h3 { margin: 10px 0 4px; }
-#guideList button { display: block; width: 100%; margin: 3px 0; text-align: left; }
-#guideDetail { overflow: auto; }
-@media (max-width: 560px) { #guideContent { grid-template-columns: 1fr; grid-template-rows: minmax(120px, 0.9fr) minmax(130px, 1fr); } }
-
   /* Large text (Settings > Text size, up to 175%): nothing may be cut off. Labels wrap instead of clipping, Start and
      practice stack when they don't fit side by side, the pinned clue and the phone coach sit below the HUD however
      tall it grows (--hud-bottom, measured), and the phone's bottom row gives Check, Menu and Map a third each. */
@@ -492,6 +481,97 @@
   @media (max-width: 640px) {
     #coach, body:has(#mapTitle:not(.hidden)) #coach, #coach.low { top: calc(var(--hud-bottom, 92px) + 12px); }
   }
+
+  /* ---------- title: the name and buttons float over the live campus, no card ---------- */
+  #title { background: linear-gradient(#0b0d1ecc, #0b0d1e00 32%, #0b0d1e00 55%, #0b0d1ee6); padding: 0;
+    display: grid; grid-template-rows: auto 1fr auto; place-items: stretch; }
+  #title .titleTop { text-align: center; padding: max(48px, 9vh) 20px 0; animation: titleDrop .6s ease-out both; }
+  #title h1 { font-size: clamp(40px, 9vw, 84px); margin: 0 0 12px; }
+  #title .lead { margin: 0 0 8px; font-size: calc(13px * var(--ts)); letter-spacing: .08em; text-transform: uppercase;
+    text-shadow: 0 2px 0 #0008; }
+  #title #mascotLine { opacity: .75; }
+  #title #campusChoice { display: flex; gap: 16px; justify-content: center; margin: 0; }
+  #title .titleIcons { position: fixed; top: 14px; right: 14px; display: flex; gap: 8px; z-index: 2;
+    animation: titleFade .6s .2s ease-out both; }
+  #title .titleIcons button.hidden { display: none; }
+  button.icon { width: 40px; height: 40px; padding: 0; display: grid; place-items: center; box-shadow: 0 3px 0 var(--ink); }
+  button.icon svg { width: 20px; height: 20px; }
+  button.icon b { font-size: 18px; }
+  #title .titleBottom { grid-row: 3; display: grid; justify-items: center; gap: 12px; padding: 0 20px max(40px, 7vh);
+    width: min(440px, 100%); justify-self: center; box-sizing: border-box; animation: titleRise .6s .1s ease-out both; }
+  .seg { display: inline-flex; border: 3px solid var(--ink); background: #1b1f3a; box-shadow: 0 3px 0 var(--ink); border-radius: 8px;
+    overflow: hidden; }
+  .seg.hidden { display: none; }
+  .seg button { border: 0; box-shadow: none; border-radius: 0; background: transparent; color: var(--paper); padding: 7px 16px;
+    font-size: calc(12px * var(--ts)); }
+  .seg button + button { border-left: 2px solid #fff8e733; }
+  .seg button[aria-checked="true"] { background: var(--paper); color: var(--ink); }
+  .seg small { opacity: .7; }
+  #title #startBtn { width: 100%; padding: 16px 18px; font-size: calc(20px * var(--ts)); letter-spacing: .06em; }
+  #title #modeNote { margin: -2px 0 0; font-size: calc(11px * var(--ts)); opacity: .85; text-align: center;
+    text-shadow: 0 1px 0 #000a; }
+  #title .titleLinks { display: flex; gap: 18px; justify-content: center; }
+  #title .titleLinks .hidden { display: none; }
+  #title #loading { margin: 0; font-size: calc(11px * var(--ts)); }
+  #title button.link, #title #campusChoice button { background: none; border: 0; box-shadow: none; padding: 4px 2px; color: var(--paper);
+    text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #fff8e766; font-size: calc(12px * var(--ts)); }
+  #title button.link:hover { color: var(--gold); text-decoration-color: currentColor; }
+  #title #practiceBtn.pulse { color: var(--gold); animation: none; }
+  #title.leaving .titleTop { animation: titleLeaveUp .5s ease-in both; }
+  #title.leaving .titleBottom { animation: titleLeaveDown .5s ease-in both; }
+  #title.leaving .titleIcons { animation: titleFade .3s reverse both; }
+  #title.leaving { background: transparent; transition: background .5s; }
+  @keyframes titleDrop { from { opacity: 0; transform: translateY(-24px); } }
+  @keyframes titleRise { from { opacity: 0; transform: translateY(24px); } }
+  @keyframes titleFade { from { opacity: 0; } }
+  @keyframes titleLeaveUp { to { opacity: 0; transform: translateY(-60px); } }
+  @keyframes titleLeaveDown { to { opacity: 0; transform: translateY(80px); } }
+  @media (max-width: 640px) {
+    #title .titleIcons { top: auto; bottom: max(12px, env(safe-area-inset-bottom)); right: 50%; transform: translateX(50%); }
+    #title .titleBottom { padding-bottom: 76px; }
+    #title .titleTop { padding-top: max(56px, 12vh); }
+  }
+  @media (prefers-reduced-motion: reduce) { #title *, #title { animation: none !important; } }
+  /* ---------- rounded corners on every button, panel and card ---------- */
+  button, .panel, input, select, kbd { border-radius: 6px; }
+  .card { border-radius: 10px; }
+
+  /* ---------- in game: only what's needed right now ---------- */
+  #log:has(#checks:empty) { display: none; }
+  @media (max-width: 640px) {
+    /* one slim stats strip: distance · time · checks (the labels are obvious from the values) */
+    #hud { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 10px; }
+    #hud #stages { flex-basis: 100%; font-size: calc(9px * var(--ts)); }
+    #hud .row { gap: 0; } #hud .row > span:first-child { display: none; }
+    #hud #pips i { width: 10px; height: 10px; }
+    #clueCard.pinned .card { width: 190px; padding: 10px 8px 6px; }
+    #clueCard.pinned #clueTitle { font-size: calc(9px * var(--ts)); }
+    #clueCard.pinned #clueWords { font-size: calc(10px * var(--ts)); }
+  }
+
+  /* ---------- the flat campus map: map-app controls, one action bar ---------- */
+  #mapTitle { top: auto; bottom: max(18px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); padding: 0;
+    background: none; border: 0; box-shadow: none; }
+  #mapTitle #mapActions { display: flex; gap: 10px; }
+  #mapTitle button { padding: 12px 22px; font-size: calc(14px * var(--ts)); white-space: nowrap; }
+  #mapCtl { display: none; position: fixed; right: 28px; bottom: 150px; flex-direction: column; border: 3px solid var(--ink);
+    border-radius: 8px; overflow: hidden; box-shadow: 0 3px 0 var(--ink); }
+  body:has(#mapTitle:not(.hidden)) #mapCtl { display: flex; }
+  #mapCtl button { width: 44px; height: 44px; padding: 0; border: 0; border-radius: 0; box-shadow: none; font-size: 22px;
+    display: grid; place-items: center; }
+  #mapCtl button + button { border-top: 2px solid #1b1f3a33; }
+  #mapCtl svg { width: 20px; height: 20px; }
+  .maplibregl-ctrl-scale { display: none; background: #fff8e7dd; color: var(--ink); border-color: var(--ink);
+    font: 10px/1.4 inherit; margin: 0 0 22px 16px !important; }
+  body:has(#mapTitle:not(.hidden)) .maplibregl-ctrl-scale { display: block; }
+  @media (max-width: 640px) {
+    #mapTitle { left: 12px; right: 12px; transform: none; }
+    #mapTitle #mapActions button { flex: 1 1 0; padding: 12px 8px; }
+    #mapTitle kbd { display: none; }
+    #mapCtl { right: 12px; bottom: calc(max(18px, env(safe-area-inset-bottom)) + 140px); }
+    body:has(#mapTitle:not(.hidden)) #compass { bottom: calc(max(18px, env(safe-area-inset-bottom)) + 76px) !important; }
+    .maplibregl-ctrl-scale { margin-bottom: 84px !important; }
+  }
 </style>
 </head>
 <body>
@@ -508,15 +588,16 @@
 </div>
 <div id="log" class="panel hidden"><h3>Checks</h3><ol id="checks"></ol><p id="nochecks">None yet. Press <kbd>Space</kbd>.</p></div>
 <div id="compass" class="hidden" title="North"><span id="needle">▲N</span><span id="compassHint" class="hidden"></span></div>
-<button id="mapBtn" class="hidden" title="Open the campus map">🗺 Map <kbd>M</kbd><small>For longer trips</small></button>
+<button id="mapBtn" class="hidden" title="Open the campus map">🗺 Map <kbd>M</kbd></button>
 <button id="checkBtn" class="hidden" type="button" aria-label="Check the temperature">Check</button>
 <div id="travelCursor" class="hidden"></div>
 <div id="checkLabels"></div>
 <div id="help" class="panel hidden"></div>
-<div id="mapTitle" class="panel hidden"><span>Campus map<small class="keys">Click a spot to preview it, click the pin again to move · scroll to zoom</small><small class="taps">Tap a spot to preview it, tap the pin again to move</small></span><span id="mapActions"><button id="mapCheck" type="button">Check this spot <kbd>Space</kbd></button><button id="mapBack" class="secondary" type="button">Look around</button></span></div>
+<div id="mapTitle" class="hidden"><span id="mapActions"><button id="mapCheck" type="button">Check here <kbd>Space</kbd></button><button id="mapBack" class="secondary" type="button" aria-keyshortcuts="M">3D view</button></span></div>
+<div id="mapCtl" role="group" aria-label="Map controls"><button id="mapZoomIn" class="secondary" type="button" aria-label="Zoom in">+</button><button id="mapZoomOut" class="secondary" type="button" aria-label="Zoom out">−</button><button id="mapMe" class="secondary" type="button" aria-label="Centre on you" title="Centre on you"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M7 0h2v3h2v1h1v1h1v2h3v2h-3v2h-1v1h-1v1H9v3H7v-3H5v-1H4v-1H3V9H0V7h3V5h1V4h1V3h2zM6 5v1H5v4h1v1h4v-1h1V6h-1V5zm1 2h2v2H7z"/></svg></button></div>
 <div id="previewPin" class="hidden"><i></i><span></span></div>
 <button id="pinTag" class="hidden" type="button"></button>
-<button id="controlsBtn" class="secondary hidden" type="button">Menu <kbd>Esc</kbd></button>
+<button id="controlsBtn" class="secondary hidden" type="button" aria-keyshortcuts="Escape">Menu</button>
 <div id="coach" class="panel hidden" role="status"><div class="head"><span id="coachStep"></span><button id="coachSkip" class="link" type="button">Skip practice</button></div>
   <p id="coachText"></p><button id="coachDone" class="hidden" type="button">Start a real round</button></div>
 <div id="toast"></div>
@@ -537,18 +618,26 @@
   <button class="secondary" id="pickerBack">Back <kbd>Esc</kbd></button>
 </div>
 <section id="title" class="screen">
-  <div class="card panel">
+  <div class="titleTop">
     <h1 aria-label="Campuzzle">Campu<span class="zh">z</span><span class="zc">z</span>le</h1>
-    <p class="lead"><span id="campusName">Campus</span> · Explore<span id="mascotLine"></span></p>
-    <p class="tagline">Find the hidden zone, then guess the building.</p>
-    <div class="choice" id="campusChoice" role="radiogroup" aria-label="University"></div>
-    <div class="choice" id="modeChoice" role="radiogroup" aria-label="Mode">
+    <p class="lead"><span id="campusName">Campus</span><span id="mascotLine"></span></p>
+    <div id="campusChoice" role="group" aria-label="University"></div>
+  </div>
+  <nav class="titleIcons" aria-label="More">
+    <button id="tutorialBtn" class="icon secondary" type="button" aria-label="How to play" title="How to play"><b aria-hidden="true">?</b></button>
+    <button id="historyBtn" class="icon secondary hidden" type="button" aria-label="History" title="History"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M5 1h6v1h2v2h1v2h1v4h-1v2h-1v2h-2v1H5v-1H3v-2H2v-2H1V6h1V4h1V2h2zm2 3v5h4V7H9V4z"/></svg></button>
+    <button id="achievementsBtn" class="icon secondary" type="button" aria-label="Achievements" title="Achievements"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M3 2h10v2h2v3h-2v1h-1v1h-2v2h1v2h2v2H3v-2h2v-2h1V9H4V8H3V7H1V4h2zm-1 3v1h1V5zm11 0v1h1V5z"/></svg></button>
+    <button id="settingsBtn" class="icon secondary" type="button" aria-label="Settings" title="Settings"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M7 1h2v2h2V2h2v2h-1v2h2v2h-2v2h1v2h-2v-1H9v2H7v-2H5v1H3v-2h1V8H2V6h2V4H3V2h2v1h2zM6 6v2h4V6z"/></svg></button>
+  </nav>
+  <div class="titleBottom">
+    <div class="seg" id="modeChoice" role="radiogroup" aria-label="Mode">
       <button class="secondary" data-mode="daily" role="radio">Daily <small id="dailyDate"></small></button>
       <button class="secondary" data-mode="unlimited" role="radio">Unlimited</button>
     </div>
-    <p id="modeNote" class="note"></p>
-    <div class="buttons startRow"><button id="startBtn">Start <kbd>Enter</kbd></button><button id="practiceBtn" class="secondary">Guided practice</button><button id="viewDailyResult" class="secondary hidden">Today's result</button></div>
-    <div class="titleMore"><button id="historyBtn" class="secondary hidden">History</button><button id="achievementsBtn" class="secondary"><span class="long">Achievements</span><span class="short">Badges</span></button><button id="guideBtn" class="secondary"><span class="long">Campus guide</span><span class="short">Guide</span></button><button id="tutorialBtn" class="secondary"><span class="long">How to play</span><span class="short">Help</span></button><button id="settingsBtn" class="secondary">Settings</button></div>
+    <div class="seg hidden" id="diffChips" role="radiogroup" aria-label="Difficulty"></div>
+    <button id="startBtn">Play</button>
+    <p id="modeNote"></p>
+    <div class="titleLinks"><button id="practiceBtn" class="link" type="button">Practice</button><button id="viewDailyResult" class="link hidden" type="button">Today's result</button></div>
     <p id="loading">Loading campus…</p>
   </div>
 </section>
@@ -572,7 +661,6 @@
     <button id="clueSwap" class="link hidden">Photo didn't load? Read a written clue instead</button>
     <p id="clueWords" class="hidden"></p>
     <p id="clueLead" class="lead"></p>
-    <small class="enlarge">Click to enlarge</small>
     <div class="buttons"><button id="clueClose">Pin it to the side</button></div>
   </div>
 </section>
@@ -633,15 +721,14 @@
         <button class="secondary" data-look="day" role="radio">Day</button>
         <button class="secondary" data-look="night" role="radio">Night</button>
       </div>
+      <p class="note" id="weatherNote">Live shows the campus's real time of day and weather; the trees and grass follow the
+        season. <a href="https://open-meteo.com/" target="_blank" rel="noopener">Weather data by Open-Meteo.com</a></p>
       <div class="choice"><label class="label" for="textSize">Text size</label>
         <input type="range" id="textSize" min="1" max="1.75" step="0.05" value="1"><small id="textSizeValue">100%</small></div>
       <div class="choice"><span class="label">Your saves</span><button class="secondary" id="saveExport" type="button">Export</button><button class="secondary" id="saveImport" type="button">Import</button><input type="file" id="saveFile" accept="application/json,.json" hidden><small id="saveNote">Rounds, dailies and achievements live in this browser. Export a save file to keep them or move them to another device.</small></div>
       <div class="choice"><span class="label">Sound</span><button class="secondary soundToggle" data-sfx type="button">🔊 Sound on</button></div>
-      <div id="difficulty" data-value="normal" class="choice">
-        <label class="label" for="difficultySelect">Difficulty</label>
-        <select id="difficultySelect" aria-describedby="difficultyHelp"></select>
-        <small id="difficultyHelp"></small>
-      </div>
+      <div id="difficulty" data-value="normal" hidden><select id="difficultySelect" tabindex="-1"></select><small id="difficultyHelp"></small></div>
+      <div class="choice"><span class="label">Home</span><button class="secondary" id="changeHomeBtn" type="button">Change home university</button></div>
     <div class="buttons"><button id="settingsClose" class="secondary">Close</button></div>
   </div>
 </section>
@@ -689,15 +776,9 @@
   <p id="saveError" class="hidden"></p>
   <div id="wiki" class="hidden"><img id="wikiImg" alt=""><div><b id="wikiTitle"></b><p id="wikiText"></p><a id="wikiLink" target="_blank" rel="noopener noreferrer">Read on Wikipedia ↗</a></div></div>
   </div>
-  <div class="buttons"><button id="replayBtn" class="secondary">Replay route</button><button id="shareBtn" class="secondary">Share</button><button id="guideResultsBtn" class="secondary">Campus guide</button><button id="againBtn">Play again</button></div>
+  <div class="buttons"><button id="replayBtn" class="secondary">Replay route</button><button id="shareBtn" class="secondary">Share</button><button id="againBtn">Play again</button></div>
 </aside>
 
-<aside id="campusGuide" class="panel hidden" role="dialog" aria-modal="true" aria-labelledby="guideTitle">
-  <div id="guideHead"><h2 id="guideTitle">Campus guide</h2><button id="guideClose" class="secondary" type="button">Close</button></div>
-  <p id="guideCampus" class="note"></p>
-  <div id="guideContent"><nav id="guideList" aria-label="Campus landmarks"></nav>
-    <article id="guideDetail"><p>Choose a landmark to see its campus facts.</p></article></div>
-</aside>
 
 <aside id="history" class="panel hidden" aria-label="Explore history">
   <div id="historyHead"><h2>History</h2><button id="historyClose" class="secondary" type="button">Close</button></div>
@@ -900,7 +981,7 @@ const game = {
 window.game = game;
 
 async function api(action, body = {}) {
-  if (!['start', 'history', 'recap', 'difficulties', 'guide', 'landmark'].includes(action)) body = { ...body, round: game.roundId };
+  if (!['start', 'history', 'recap', 'difficulties'].includes(action)) body = { ...body, round: game.roundId };
   if (STATIC || practice.on) return LocalRules.handle(action, body);   // practice never reaches the Java app
   const response = await fetch('/api/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body) });
@@ -909,62 +990,6 @@ async function api(action, body = {}) {
   return { status: response.status, body: data };
 }
 
-function closeCampusGuide() { hide('campusGuide'); }
-function showGuideLandmark(entry) {
-  const detail = $('guideDetail');
-  detail.replaceChildren();
-  const heading = document.createElement('h3'); heading.textContent = entry.name;
-  const category = document.createElement('p'); category.className = 'note'; category.textContent = entry.category;
-  detail.append(heading, category);
-  const loading = document.createElement('p'); loading.textContent = 'Loading facts…'; detail.append(loading);
-  map.flyTo({ center: entry.centre, zoom: 18.2, pitch: 55, duration: 900 });
-  api('landmark', { campus: pack.id, landmarkId: entry.landmarkId }).then(response => {
-    if (response.status !== 200) { loading.textContent = response.body.error || 'Could not load this landmark.'; return; }
-    const result = response.body;
-    detail.replaceChildren(heading, category);
-    for (const fact of result.facts || []) {
-      const paragraph = document.createElement('p'); paragraph.textContent = fact; detail.append(paragraph);
-    }
-    if (result.summary?.extract) {
-      const summaryTitle = document.createElement('h4'); summaryTitle.textContent = result.summary.title || 'About this place';
-      const summary = document.createElement('p'); summary.textContent = result.summary.extract; detail.append(summaryTitle, summary);
-      if (result.summary.pageUrl) {
-        const link = document.createElement('a'); link.href = result.summary.pageUrl; link.target = '_blank';
-        link.rel = 'noopener noreferrer'; link.textContent = 'Read the full Wikipedia article'; detail.append(link);
-      }
-    }
-    if (!(result.facts || []).length && !result.summary?.extract) {
-      const unavailable = document.createElement('p'); unavailable.textContent = 'No reviewed facts or summary are available yet.'; detail.append(unavailable);
-    }
-  }).catch(() => { loading.textContent = 'Could not load this landmark.'; });
-}
-async function openCampusGuide() {
-  // The guide shows each landmark's hint facts, so it's closed during a round, including a daily left unfinished.
-  if (!['title', 'done'].includes(game.phase)) return;
-  const dailyUnfinished = STATIC ? Boolean(storedDailyRun()) : serverDaily?.status === 'inProgress';
-  if (game.phase === 'title' && dailyUnfinished) {
-    toast('GUIDE CLOSED', 'warm', "Finish today's daily first: the campus guide opens between rounds.");
-    return;
-  }
-  const response = await api('guide', { campus: pack.id });
-  if (response.status !== 200) { toast('GUIDE UNAVAILABLE', 'warm', response.body.error || 'Try again later.'); return; }
-  $('guideCampus').textContent = response.body.campus;
-  const list = $('guideList'); list.replaceChildren();
-  let category = null;
-  for (const entry of response.body.landmarks || []) {
-    if (entry.category !== category) {
-      category = entry.category;
-      const heading = document.createElement('h3'); heading.textContent = category; list.append(heading);
-    }
-    const button = document.createElement('button'); button.className = 'secondary'; button.type = 'button';
-    button.textContent = entry.name; button.addEventListener('click', () => showGuideLandmark(entry)); list.append(button);
-  }
-  $('guideDetail').replaceChildren(Object.assign(document.createElement('p'), { textContent: 'Choose a landmark to see its campus facts.' }));
-  show('campusGuide');
-}
-$('guideBtn').addEventListener('click', openCampusGuide);
-$('guideResultsBtn').addEventListener('click', openCampusGuide);
-$('guideClose').addEventListener('click', closeCampusGuide);
 
 // ---------- 3D buildings (three.js) with world-space pixel facades ----------
 // Each facade tile is one window bay (BAY metres wide) by one floor (FLOOR metres tall), so windows line up
@@ -1010,23 +1035,136 @@ function liveLook(lat, lon) {
 function chooseLook(setting, lat, lon) {
   return LOOKS[setting === 'day' || setting === 'night' ? setting : liveLook(lat, lon)];
 }
+
+// ---------- weather and seasons (presentation only: no rule reads them) ----------
+// The season follows today's date (every campus is in Canada): fresh spring greens, summer, autumn reds and golds,
+// winter's bare trees. The weather is the campus's real current weather from Open-Meteo (free, no key; only the
+// campus's coordinates are sent; cached for 15 minutes). It always decides whether snow lies on the ground; with
+// Light on Live it also greys the sky, brings fog or haze, and makes it rain or snow (a storm adds lightning).
+// ?season=spring|summer|autumn|winter and ?weather=clear|cloudy|overcast|fog|rain|snow|storm override, for testing.
+const SEASONS = ['spring', 'summer', 'autumn', 'winter'];
+function seasonOf(d) {
+  const m = d.getMonth(), day = d.getDate();
+  if (m === 11 || m <= 1 || (m === 2 && day < 21) || (m === 10 && day >= 16)) return 'winter';   // Nov 16 – Mar 20
+  if (m <= 4 || (m === 5 && day < 11)) return 'spring';                                           // to Jun 10
+  if (m <= 7 || (m === 8 && day < 15)) return 'summer';                                           // to Sep 14
+  return 'autumn';
+}
+const SEASON = { name: SEASONS.includes(params.get('season')) ? params.get('season') : seasonOf(new Date()), snow: false };
+SEASON.snow = SEASON.name === 'winter' && [11, 0, 1].includes(new Date().getMonth());   // until the weather says
+let WEATHER = null;
+const WEATHER_CODES = { 0: ['clear', 'clear'], 1: ['clear', 'mainly clear'], 2: ['cloudy', 'partly cloudy'],
+  3: ['overcast', 'overcast'], 45: ['fog', 'fog'], 48: ['fog', 'freezing fog'], 51: ['rain', 'light drizzle'],
+  53: ['rain', 'drizzle'], 55: ['rain', 'heavy drizzle', 1], 56: ['rain', 'freezing drizzle'], 57: ['rain', 'freezing drizzle', 1],
+  61: ['rain', 'light rain'], 63: ['rain', 'rain'], 65: ['rain', 'heavy rain', 1], 66: ['rain', 'freezing rain'],
+  67: ['rain', 'freezing rain', 1], 71: ['snow', 'light snow'], 73: ['snow', 'snow'], 75: ['snow', 'heavy snow', 1],
+  77: ['snow', 'snow grains'], 80: ['rain', 'showers'], 81: ['rain', 'showers'], 82: ['rain', 'heavy showers', 1],
+  85: ['snow', 'snow showers'], 86: ['snow', 'heavy snow showers', 1], 95: ['storm', 'thunderstorm', 1],
+  96: ['storm', 'thunderstorm', 1], 99: ['storm', 'thunderstorm', 1] };
+const FORCED_WEATHER = { clear: 0, cloudy: 2, overcast: 3, fog: 45, rain: 63, snow: 73, storm: 95 };
+/** The campus's current weather from Open-Meteo, or null (offline, slow or refused: the game just stays clear). */
+async function fetchWeather(lat, lon) {
+  const key = `campuzzle-weather:${lat.toFixed(2)},${lon.toFixed(2)}`;
+  try {
+    const hit = JSON.parse(sessionStorage.getItem(key));
+    if (hit && Date.now() - hit.at < 15 * 60000) return hit.current;
+  } catch { /* no cache */ }
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(3)}&longitude=${lon.toFixed(3)}`
+    + '&current=temperature_2m,weather_code,wind_speed_10m,wind_direction_10m,snow_depth&wind_speed_unit=ms';
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 1500);
+  try {
+    const response = await fetch(url, { signal: abort.signal });
+    const current = response.ok ? (await response.json()).current : null;
+    if (current) sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), current }));
+    return current;
+  } catch { return null; } finally { clearTimeout(timer); }
+}
+/** What the game shows of a weather reading: kind, label, temperature, wind (metres a second east and north), snow. */
+function readWeather(current, forced) {
+  const code = forced ? FORCED_WEATHER[forced] : current?.weather_code;
+  if (code == null || !(code in WEATHER_CODES)) return null;
+  const [kind, label, heavy] = WEATHER_CODES[code];
+  const speed = forced ? 4 : current.wind_speed_10m ?? 0;
+  const from = (forced ? 290 : current.wind_direction_10m ?? 270) * Math.PI / 180;   // the wind blows from here
+  return { kind, label, heavy: !!heavy, temp: forced ? (kind === 'snow' ? -3 : 9) : current.temperature_2m,
+    windy: speed > 9, wind: [-Math.sin(from) * speed, -Math.cos(from) * speed],
+    snowDepth: forced ? (kind === 'snow' ? 0.1 : 0) : current.snow_depth ?? null, live: false };
+}
+const mixColour = (a, b, t) => '#' + new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString();
+/** A time-of-day look under the weather: greyer sky, softer light and shadows, fog or haze closing in. */
+function weathered(look, w) {
+  if (!w || w.kind === 'clear') return look;
+  const grey = { cloudy: 0.3, overcast: 0.7, fog: 0.8, rain: 0.75, snow: 0.7, storm: 0.9 }[w.kind], night = look.night > 0.5;
+  const out = { ...look, base: look };
+  out.sky = mixColour(look.sky, night ? '#141a28' : '#8e98a3', grey);
+  out.horizon = mixColour(look.horizon, night ? '#262c3a' : '#c2c7cc', grey);
+  out.haze = mixColour(look.haze, night ? '#222838' : '#c5cacf', grey);
+  out.lit = look.lit - (look.lit - 0.92) * grey * 0.8;   // light from all over: sunny walls barely brighter
+  out.shade = look.shade + (0.84 - look.shade) * grey * 0.8;
+  out.shadow = [look.shadow[0], look.shadow[1] * (1 - grey * 0.85)];
+  out.tint = look.tint.map((v, i) => v * (1 - grey * 0.1) + [0, 0.01, 0.03][i] * grey);   // cooler, flatter light
+  out.ground = [night ? look.ground[0] : mixColour(look.ground[0], '#8d99a6', grey), look.ground[1] + grey * 0.06];
+  if (w.kind === 'fog') Object.assign(out, { hazeMax: 0.9, hazeNear: 10, hazeFar: 420 });
+  else if (w.kind === 'rain' || w.kind === 'storm') Object.assign(out, { hazeMax: 0.8, hazeNear: 60, hazeFar: 900 });
+  else if (w.kind === 'snow') Object.assign(out, { hazeMax: 0.82, hazeNear: 50, hazeFar: 800 });
+  if (!night && grey > 0.6) out.lamps = Math.max(look.lamps, 0.4 * grey);
+  return out;
+}
+/** Grass for the season (only greens change): fresh in spring, yellowing in autumn, dormant or under snow in winter. */
+const seasonCache = new Map();
+function seasonalRGB(r, g, b) {
+  if (SEASON.name === 'summer' && !SEASON.snow) return [r, g, b];
+  const key = (r << 16) | (g << 8) | b;
+  if (seasonCache.has(key)) return seasonCache.get(key);
+  const c = new THREE.Color().setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
+  const hsl = c.getHSL({}, THREE.SRGBColorSpace), deg = hsl.h * 360;
+  let out = [r, g, b];
+  if (deg >= 60 && deg <= 165 && hsl.s >= 0.1) {
+    if (SEASON.snow) c.setHSL(0.58, 0.14, Math.min(0.95, 0.86 + (hsl.l - 0.42) * 0.3), THREE.SRGBColorSpace);
+    else if (SEASON.name === 'winter') c.setHSL(50 / 360, hsl.s * 0.4, Math.min(0.9, hsl.l * 1.05), THREE.SRGBColorSpace);
+    else if (SEASON.name === 'autumn') c.setHSL((deg * 0.25 + 42 * 0.75) / 360, hsl.s * 0.8, hsl.l, THREE.SRGBColorSpace);
+    else c.setHSL((deg - 6) / 360, Math.min(1, hsl.s * 1.15), Math.min(0.9, hsl.l * 1.06), THREE.SRGBColorSpace);
+    const rgb = c.getRGB({}, THREE.SRGBColorSpace);
+    out = [rgb.r, rgb.g, rgb.b].map(v => Math.round(Math.min(1, Math.max(0, v)) * 255));
+  }
+  seasonCache.set(key, out);
+  return out;
+}
+const seasonalHex = hex => {
+  const n = parseInt(hex.slice(1, 7), 16), [r, g, b] = seasonalRGB(n >> 16, (n >> 8) & 255, n & 255);
+  return '#' + ((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1) + hex.slice(7);
+};
+function seasonalPixels(image) {
+  const d = image.data;
+  for (let i = 0; i < d.length; i += 4) [d[i], d[i + 1], d[i + 2]] = seasonalRGB(d[i], d[i + 1], d[i + 2]);
+  return image;
+}
+/** A pixel-tile drawing with its greens in the season's colours. */
+const seasonalDraw = draw => px => draw((x, y, w, h, colour) => px(x, y, w, h, seasonalHex(colour)));
 const LOOK_UNIFORMS = {
   lookTint: { value: new THREE.Color(1, 1, 1) }, lookHaze: { value: new THREE.Color('#c8dce7') }, lookHazeMax: { value: 0 },
   lookEye: { value: new THREE.Vector2() }, lookStart: { value: 400 }, lookEnd: { value: 1800 }, lookNight: { value: 0 },
+  lookSnow: { value: 0 },
 };
 function setLookUniforms() {
   LOOK_UNIFORMS.lookTint.value.setRGB(...LOOK.tint);
   LOOK_UNIFORMS.lookHaze.value.set(LOOK.haze);
   LOOK_UNIFORMS.lookNight.value = LOOK.night;
+  LOOK_UNIFORMS.lookSnow.value = SEASON.snow ? 0.9 : 0;
 }
 const LOOK_VERTEX = `
 vec4 lookWorld = vec4(transformed, 1.0);
 #ifdef USE_INSTANCING
 lookWorld = instanceMatrix * lookWorld;
 #endif
-vLookXY = lookWorld.xy;`;
+vLookXY = lookWorld.xy;
+vLookPos = lookWorld.xyz;`;
 /** Distance haze: farther than the point the camera looks at, things fade into the horizon colour. */
 const LOOK_FRAGMENT = `
+if (lookSnow > 0.0) {   // snow settles on whatever is flat enough: roofs, ledges, lawns, the tops of trees
+  vec3 lookN = normalize(cross(dFdx(vLookPos), dFdy(vLookPos)));
+  outgoingLight = mix(outgoingLight, vec3(0.88, 0.91, 0.95) * lookTint, lookSnow * smoothstep(0.72, 0.9, abs(lookN.z)));
+}
 outgoingLight = mix(outgoingLight, lookHaze, lookHazeMax * smoothstep(lookStart, lookEnd, distance(vLookXY, lookEye)));
 #include <opaque_fragment>`;
 const LOOK_DECLARE = `
@@ -1037,14 +1175,17 @@ uniform vec2 lookEye;
 uniform float lookStart;
 uniform float lookEnd;
 uniform float lookNight;
-varying vec2 vLookXY;`;
+uniform float lookSnow;
+varying vec2 vLookXY;
+varying vec3 vLookPos;`;
 function addLookUniforms(shader) { Object.assign(shader.uniforms, LOOK_UNIFORMS); }
 /** The time-of-day tint and distance haze on an ordinary (vertex-coloured) material: trees, students. */
 function withLook(material) {
   material.onBeforeCompile = shader => {
     addLookUniforms(shader);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
-varying vec2 vLookXY;`).replace('#include <begin_vertex>', `#include <begin_vertex>${LOOK_VERTEX}`);
+varying vec2 vLookXY;
+varying vec3 vLookPos;`).replace('#include <begin_vertex>', `#include <begin_vertex>${LOOK_VERTEX}`);
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>${LOOK_DECLARE}`)
       .replace('#include <opaque_fragment>', `outgoingLight *= lookTint;${LOOK_FRAGMENT}`);
   };
@@ -1125,7 +1266,8 @@ attribute vec3 ptan;
 attribute vec3 pbit;
 uniform vec3 eye;
 varying vec3 vViewTS;
-varying vec2 vLookXY;`)
+varying vec2 vLookXY;
+varying vec3 vLookPos;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>${LOOK_VERTEX}
 vec3 toEye = eye - position;
 vViewTS = vec3(dot(toEye, ptan), dot(toEye, pbit), abs(dot(toEye, cross(ptan, pbit))));`);
@@ -2026,7 +2168,7 @@ function buildGround() {
     geometry.setAttribute('ptan', new THREE.Float32BufferAttribute(tan, 3));
     geometry.setAttribute('pbit', new THREE.Float32BufferAttribute(bit, 3));
     const relief = (kind === 'pitch' ? 0.04 : 0.1) / tiles[kind];
-    const material = withParallax(new THREE.MeshBasicMaterial({ map: pixelTexture(kinds[kind]), side: THREE.DoubleSide,
+    const material = withParallax(new THREE.MeshBasicMaterial({ map: pixelTexture(seasonalDraw(kinds[kind])), side: THREE.DoubleSide,
       color: kind === 'wood' ? 0x8fb07a : 0xffffff, depthWrite: false }),
       heightTexture(kinds[kind]), [relief, relief]);
     const lawn = new THREE.Mesh(geometry, material);
@@ -2036,35 +2178,57 @@ function buildGround() {
     group.add(lawn);
   }
   const trees = pack.trees || [];
-  if (trees.length) {
-    // One blocky tree: trunk plus two canopy tiers, with baked light (tops brightest, east/south sides darker).
-    const parts = [[0.7, 3.2, 0.7, 1.6, 0x5a4636], [4.2, 3.2, 4.2, 4.4, 0x3d5f33], [2.8, 1.8, 2.8, 6.6, 0x4a6e3b]];
-    const geometries = parts.map(([w, h, d, z, color]) => {
-      const box = new THREE.BoxGeometry(w, d, h).toNonIndexed();
-      box.translate(0, 0, z);
-      const n = box.attributes.normal.array, c = new THREE.Color(color), colors = [];
-      for (let i = 0; i < n.length; i += 3) {
-        const light = n[i + 2] > 0.5 ? 1.15 : n[i] > 0.5 || n[i + 1] < -0.5 ? 0.72 : 0.88;
-        colors.push(c.r * light, c.g * light, c.b * light);
-      }
-      box.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-      return box;
-    });
-    const merged = mergeGeometries(geometries);
-    const mesh = new THREE.InstancedMesh(merged, withLook(new THREE.MeshBasicMaterial({ vertexColors: true })), trees.length);
-    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), tint = new THREE.Color();
-    trees.forEach((t, i) => {
-      const h = Math.sin(i * 12.9898) * 43758.5453, r = h - Math.floor(h);
-      const [x, y] = toLocal(t);
-      const scale = 0.8 + r * 0.6;
-      q.setFromAxisAngle(new THREE.Vector3(0, 0, 1), r * Math.PI);
-      m.compose(new THREE.Vector3(x, y, 0), q, new THREE.Vector3(scale, scale, scale * (0.9 + r * 0.3)));
-      mesh.setMatrixAt(i, m);
-      mesh.setColorAt(i, tint.setRGB(0.88 + r * 0.22, 0.9 + r * 0.16, 0.78 + r * 0.18));   // subtle species/season variety
-    });
-    group.add(mesh);
-  }
+  if (trees.length) group.add(...buildTrees(trees));
   return group;
+}
+
+/**
+ * Blocky trees for the season, as instanced meshes: trunks; crowns tinted tree by tree (spring green with a few in
+ * blossom, summer green, autumn reds and golds, or evergreen); bare branches for the leafless trees of winter.
+ */
+function buildTrees(trees) {
+  // [width, height, depth, centre height, colour (null: tinted per tree), brightness]; light baked in, tops brightest.
+  const geometryOf = parts => mergeGeometries(parts.map(([w, h, d, z, colour, shade = 1]) => {
+    const box = new THREE.BoxGeometry(w, d, h).toNonIndexed();
+    box.translate(0, 0, z);
+    const n = box.attributes.normal.array, c = new THREE.Color(colour ?? 0xffffff), colors = [];
+    for (let i = 0; i < n.length; i += 3) {
+      const light = (n[i + 2] > 0.5 ? 1.15 : n[i] > 0.5 || n[i + 1] < -0.5 ? 0.72 : 0.88) * shade;
+      colors.push(c.r * light, c.g * light, c.b * light);
+    }
+    box.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    return box;
+  }));
+  const TRUNK = [[0.7, 3.2, 0.7, 1.6, 0x5a4636]];
+  const CROWN = [[4.2, 3.2, 4.2, 4.4, null, 0.82], [2.8, 1.8, 2.8, 6.6, null, 1]];
+  const BARE = [[0.7, 3.2, 0.7, 1.6, 0x5a4636], [0.45, 2.6, 0.45, 4.4, 0x5a4636], [2.6, 0.3, 0.3, 4.6, 0x4e3d30],
+    [0.3, 0.3, 2.2, 5.3, 0x4e3d30], [1.8, 0.28, 0.28, 6.0, 0x4e3d30], [0.28, 0.28, 1.5, 6.5, 0x4e3d30],
+    [1.1, 0.5, 1.1, 7.0, 0x5b4a3c]];
+  const leafFor = (r, r2) => {
+    if (SEASON.name === 'spring') return r2 < 0.1 ? (r < 0.5 ? '#e9a7c6' : '#f3e7ec') : '#6c9d46';
+    if (SEASON.name === 'autumn') return ['#c4552a', '#d98a2b', '#e4b53c', '#a8372c', '#b9a23f', '#5d7c3a'][Math.floor(r2 * 6)];
+    if (SEASON.name === 'winter') return r2 < 0.22 ? '#2e4c2d' : null;   // evergreens keep their needles
+    return '#4a6e3b';
+  };
+  const q = new THREE.Quaternion(), up = new THREE.Vector3(0, 0, 1), tint = new THREE.Color(), colour = new THREE.Color();
+  const placed = trees.map((t, i) => {
+    const h = Math.sin(i * 12.9898) * 43758.5453, r = h - Math.floor(h);
+    const h2 = Math.sin(i * 78.233) * 12345.678, r2 = h2 - Math.floor(h2);
+    const [x, y] = toLocal(t), scale = 0.8 + r * 0.6;
+    q.setFromAxisAngle(up, r * Math.PI);
+    const matrix = new THREE.Matrix4().compose(new THREE.Vector3(x, y, 0), q, new THREE.Vector3(scale, scale, scale * (0.9 + r * 0.3)));
+    return { matrix, r, leaf: leafFor(r, r2) };
+  });
+  const variety = p => tint.setRGB(0.88 + p.r * 0.22, 0.9 + p.r * 0.16, 0.78 + p.r * 0.18);   // subtle species variety
+  const instanced = (parts, list, colourOf) => {
+    const mesh = new THREE.InstancedMesh(geometryOf(parts), withLook(new THREE.MeshBasicMaterial({ vertexColors: true })), list.length);
+    list.forEach((p, i) => { mesh.setMatrixAt(i, p.matrix); mesh.setColorAt(i, colourOf(p)); });
+    return mesh;
+  };
+  const leafy = placed.filter(p => p.leaf), bare = placed.filter(p => !p.leaf), out = [];
+  if (leafy.length) out.push(instanced(TRUNK, leafy, variety), instanced(CROWN, leafy, p => colour.set(p.leaf).multiply(variety(p))));
+  if (bare.length) out.push(instanced(BARE, bare, variety));
+  return out;
 }
 
 function mergeGeometries(list) {
@@ -2201,6 +2365,44 @@ function shareTrail(route) {
 }
 
 /** A wide sheet just above the flat map that hazes the distant ground into the horizon, like the buildings. */
+/** Rain (short slanted streaks) or snow (drifting flakes) in a box that follows the view; the GPU moves them. */
+function buildPrecipitation(w) {
+  const snow = w.kind === 'snow', count = Math.round((snow ? 5000 : 7000) * (w.heavy ? 1.6 : 1));
+  const SIZE = 260, HEIGHT = 70, verts = snow ? 1 : 2;
+  const position = new Float32Array(count * verts * 3), tail = new Float32Array(count * verts);
+  for (let i = 0; i < count; i++) {
+    const x = Math.random() * SIZE, y = Math.random() * SIZE, z = Math.random() * HEIGHT;
+    for (let v = 0; v < verts; v++) { position.set([x, y, z], (i * verts + v) * 3); tail[i * verts + v] = v; }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  geometry.setAttribute('tail', new THREE.BufferAttribute(tail, 1));
+  const base = snow ? [0.96, 0.97, 1.0] : [0.72, 0.78, 0.86], drift = snow ? 0.4 : 0.6;
+  const material = new THREE.ShaderMaterial({
+    uniforms: { time: { value: 0 }, centre: { value: new THREE.Vector2() },
+      drift: { value: new THREE.Vector2(w.wind[0] * drift, w.wind[1] * drift) }, speed: { value: snow ? 1.3 : 16 },
+      len: { value: 1.4 }, size: { value: SIZE }, height: { value: HEIGHT }, opacity: { value: snow ? 0.9 : 0.45 },
+      colour: { value: new THREE.Color().setRGB(...base.map((v, i) => Math.min(1, v * LOOK.tint[i]))) } },
+    vertexShader: `attribute float tail;
+uniform float time, speed, len, size, height;
+uniform vec2 centre, drift;
+void main() {
+  vec3 p = position;
+  vec2 xy = p.xy + drift * time;${snow ? '\n  xy += vec2(sin(time * 0.9 + p.z), cos(time * 0.7 + p.x)) * 0.7;' : ''}
+  xy = centre + mod(xy - centre + 0.5 * size, size) - 0.5 * size;
+  vec3 at = vec3(xy, mod(p.z - time * speed, height)) - tail * len * normalize(vec3(drift, -speed));
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
+  gl_PointSize = ${Math.max(1, Math.round(3 * PIX))}.0;
+}`,
+    fragmentShader: 'uniform vec3 colour; uniform float opacity; void main() { gl_FragColor = vec4(colour, opacity); }',
+    transparent: true, depthWrite: false,
+  });
+  const fall = snow ? new THREE.Points(geometry, material) : new THREE.LineSegments(geometry, material);
+  fall.frustumCulled = false;
+  fall.renderOrder = 8;
+  return fall;
+}
+
 function hazePlane() {
   const material = new THREE.ShaderMaterial({
     uniforms: { ...LOOK_UNIFORMS }, transparent: true, depthWrite: false,
@@ -2423,6 +2625,7 @@ function buildingLayer() {
       this.scene.add(this.avatarShadow);
       this.scene.add(hazePlane());
       if (LOOK.lamps > 0) this.scene.add(buildLamps(LOOK.lamps));
+      if (WEATHER?.live && ['rain', 'snow', 'storm'].includes(WEATHER.kind)) this.scene.add(this.precip = buildPrecipitation(WEATHER));
       scene3d.layer = this;
       this.renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: false });
       this.renderer.autoClear = false;
@@ -2450,8 +2653,13 @@ function buildingLayer() {
       const c = this.map.getCenter(), [fx, fy] = toLocal([c.lng, c.lat]);
       const ex = PARALLAX_EYE.value.x, ey = PARALLAX_EYE.value.y, ahead = Math.hypot(fx - ex, fy - ey);
       LOOK_UNIFORMS.lookEye.value.set(ex, ey);
-      LOOK_UNIFORMS.lookStart.value = ahead + 150;
-      LOOK_UNIFORMS.lookEnd.value = ahead + 1500;
+      LOOK_UNIFORMS.lookStart.value = ahead + (LOOK.hazeNear ?? 150);
+      LOOK_UNIFORMS.lookEnd.value = ahead + (LOOK.hazeFar ?? 1500);
+      if (this.precip) {
+        const u = this.precip.material.uniforms;
+        u.time.value = performance.now() / 1000;
+        u.centre.value.set(fx, fy);
+      }
       const pitch = this.map.getPitch();
       LOOK_UNIFORMS.lookHazeMax.value = LOOK.hazeMax * Math.min(1, Math.max(0, (pitch - 30) / 30));
       const hidden = pitch > AVATAR_XRAY_PITCH;   // buildings hide the mascot, except seen from nearly overhead
@@ -2523,6 +2731,13 @@ function buildStyle() {
 }
 
 /** The sky and a tint over the flat map, for the chosen look. Called once the campus is known. */
+/** The flat map's grass in the season's colours (patterns drawn before the weather was known are redrawn). */
+function applySeasonToMap() {
+  seasonCache.clear();
+  for (const id of Object.keys(GROUND_PATTERNS)) if (map.hasImage(id)) map.updateImage(id, seasonalPixels(GROUND_PATTERNS[id]()));
+  if (map.getLayer('bg')) map.setPaintProperty('bg', 'background-color', seasonalHex('#6e954d'));
+}
+
 function applyLookToMap() {
   map.setSky({ 'sky-color': LOOK.sky, 'horizon-color': LOOK.horizon, 'fog-color': LOOK.haze,
     'sky-horizon-blend': 0.7, 'horizon-fog-blend': 0.8, 'fog-ground-blend': 0.85 });
@@ -2540,6 +2755,7 @@ function initMap() {
     pitch: 60, bearing: -20, attributionControl: { compact: true }, fadeDuration: 0,
     canvasContextAttributes: { antialias: false, preserveDrawingBuffer: DEBUG },
   });
+  map.addControl(new maplibregl.ScaleControl({ maxWidth: 110, unit: 'metric' }), 'bottom-left');   // shown on the flat map only
   // On phones the credit starts folded to its ⓘ button (tap to read it), so it doesn't cover the HUD.
   if (matchMedia('(max-width: 640px), (pointer: coarse)').matches) {
     map.once('load', () => document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
@@ -2551,7 +2767,9 @@ function initMap() {
   Object.defineProperty(transform, 'farZ', { configurable: true,
     get() { return Math.max(rawFar || 0, 3000 * (this._pixelPerMeter || 0)); },
     set(v) { rawFar = v; } });
-  map.on('styleimagemissing', e => { if (GROUND_PATTERNS[e.id]) map.addImage(e.id, GROUND_PATTERNS[e.id](), { pixelRatio: 1 }); });
+  map.on('styleimagemissing', e => {
+    if (GROUND_PATTERNS[e.id]) map.addImage(e.id, seasonalPixels(GROUND_PATTERNS[e.id]()), { pixelRatio: 1 });
+  });
   return new Promise(resolve => map.on('load', resolve));
 }
 
@@ -3311,6 +3529,7 @@ const SOUNDS = {
   'guess-wrong': 0.6, 'guess-right': 0.95, 'round-lost': 0.7, 'results': 0.6, 'achievement': 0.75,
   'photo-open': 0.45, 'photo-close': 0.4, 'coach-step': 0.4,
   'ambience-day': 0.22, 'ambience-evening': 0.22, 'ambience-night': 0.22,
+  'ambience-rain': 0.25, 'ambience-snow': 0.2, 'ambience-wind': 0.22, 'thunder': 0.6,
 };
 const sounds = { ctx: null, buffers: new Map(), loops: new Map() };
 const soundOn = () => store.get('sound') !== 'off';
@@ -3362,11 +3581,18 @@ function stopLoop(id, fade = 0.25) {
   loop.gain.gain.setTargetAtTime(0, t, fade / 3);
   loop.source.stop(t + fade);
 }
-const ambienceFor = () => LOOK.night ? 'ambience-night' : LOOK === LOOKS.day ? 'ambience-day' : 'ambience-evening';
+const ambienceFor = () => LOOK.night ? 'ambience-night' : (LOOK.base || LOOK) === LOOKS.day ? 'ambience-day' : 'ambience-evening';
+/** The weather's own loop on top of the time of day (only when the weather is showing, with Light on Live). */
+const weatherSound = () => !WEATHER?.live ? null : WEATHER.kind === 'rain' || WEATHER.kind === 'storm' ? 'ambience-rain'
+  : WEATHER.kind === 'snow' ? 'ambience-snow' : WEATHER.windy ? 'ambience-wind' : null;
+function loopAmbience() {
+  loopSound(ambienceFor());
+  if (weatherSound()) loopSound(weatherSound());
+}
 function setSoundOn(on) {
   store.set('sound', on ? 'on' : 'off');
   for (const id of [...sounds.loops.keys()]) stopLoop(id, 0.1);
-  if (on && ['walk', 'zone', 'hint', 'guess'].includes(game.phase)) loopSound(ambienceFor());   // only during a round
+  if (on && ['walk', 'zone', 'hint', 'guess'].includes(game.phase)) loopAmbience();   // only during a round
   for (const b of document.querySelectorAll('.soundToggle')) b.textContent = on ? '🔊 Sound on' : '🔇 Sound off';
 }
 // Browsers only allow audio after a tap or key press; buttons click softly.
@@ -3410,6 +3636,7 @@ const bounce = t => t < 0.7 ? (t / 0.7) ** 2 : 1 - Math.sin((t - 0.7) / 0.3 * Ma
 /** The pin drops into place with a little bounce (about a fifth of a second). */
 function dropPin() {
   const at = game.preview;
+  pulse(at, '#ffd23f', 2, 12, 500, 4);
   tween(220, t => { if (game.preview === at) drawPin((1 - bounce(t)) * 7); });
 }
 /** The mascot hops as it arrives and a ring of dust spreads from its feet. */
@@ -3545,6 +3772,10 @@ function onPreviewPin(point) {
  */
 function drawPin(lift = 0) {
   const p = game.preview, parts = [];
+  // A gold ring on the ground marks where the pin stands, so it reads at a glance from far off.
+  const ring = (r0, r1, color, top) => ({ type: 'Feature', properties: { color, base: 0, top },
+    geometry: { type: 'Polygon', coordinates: [circle(p, r1, 32), circle(p, r0, 32).reverse()] } });
+  if (p) parts.push(ring(0, 3.2, '#fff8e7', 0.12), ring(3.2, 4.2, '#ffd23f', 0.18));
   if (p) parts.push(box(p, 0, -0.5, 0.5, -0.5, 0.5, lift, lift + PIN_HEIGHT - 2.5, '#1b1f3a'),
     box(p, 45, -1.8, 1.8, -1.8, 1.8, lift + PIN_HEIGHT - 3, lift + PIN_HEIGHT + 0.6, '#ffd23f'),
     box(p, 45, -1, 1, -1, 1, lift + PIN_HEIGHT + 0.6, lift + PIN_HEIGHT + 1.8, '#fff8e7'));
@@ -3923,12 +4154,18 @@ function embedView(el, photo) {
   const frame = document.createElement('iframe');
   frame.src = photo.embed; frame.loading = 'eager'; frame.title = 'Street View of a building in the zone';
   frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  frame.tabIndex = -1;   // keys go to the game, never to Google's player (it opens its own shortcuts dialog)
   const shield = document.createElement('span'); shield.className = 'shield';
   const layer = document.createElement('span'); layer.className = 'zoomLayer'; layer.style.background = 'none';
   layer.append(frame);
   el.append(layer, shield);
   if (el.id === 'cluePhoto') resetClueZoom();
 }
+
+// A click on Google's credit strip still focuses the embed: hand the keyboard straight back to the game.
+addEventListener('blur', () => setTimeout(() => {
+  if (document.activeElement?.tagName === 'IFRAME') { document.activeElement.blur(); window.focus(); }
+}, 0));
 
 // ---------- zooming the photo clue: the frame stays put, the photo inside it scales and pans ----------
 const clueZoom = { s: 1, x: 0, y: 0 };
@@ -4673,31 +4910,6 @@ const LocalRules = (() => {
     return fail('Could not set up a round. Please retry.');
   }
 
-  function guideEntries() {
-    const eligible = pack.landmarks.filter(item => (item.facts || []).length || hasHistory(buildings.get(item.building)));
-    return (eligible.length ? eligible : pack.landmarks).map(item => {
-      const building = buildings.get(item.building);
-      return { landmarkId: item.id, name: item.name, category: item.category, buildingId: item.building,
-        centre: building.center };
-    }).sort((a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name));
-  }
-
-  async function guideLandmark(id) {
-    const item = pack.landmarks.find(landmark => landmark.id === id && guideEntries().some(entry => entry.landmarkId === id));
-    if (!item) return fail("That landmark isn't in the campus guide.");
-    const title = item.wikipedia || item.name;
-    let summary = null;
-    try {
-      const response = await fetch('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(title.replace(/ /g, '_')));
-      const page = response.ok ? await response.json() : null;
-      if (page?.extract) summary = { title: page.title, extract: page.extract,
-        imageUrl: page.thumbnail?.source?.startsWith('https://') ? page.thumbnail.source : null,
-        pageUrl: page.content_urls?.desktop?.page || null };
-    } catch (error) { /* Offline guide still includes reviewed facts. */ }
-    const building = buildings.get(item.building);
-    return ok({ type: 'landmark', landmark: { landmarkId: item.id, name: item.name, category: item.category,
-      buildingId: item.building, centre: building.center }, facts: item.facts || [], summary });
-  }
 
   function walkTo(points) {
     for (const p of points) {
@@ -4990,8 +5202,6 @@ const LocalRules = (() => {
         name, checks: settings.checks, zoneRadius: settings.zoneRadius,
         minStartDistance: settings.minStartDistance, maxStartDistance: settings.maxStartDistance,
       })) });
-      if (action === 'guide') return ok({ type: 'guide', campusId: pack.id, campus: pack.campus, landmarks: guideEntries() });
-      if (action === 'landmark') return guideLandmark(Number(body.landmarkId));
       if (action === 'start') return start(body);
       if (action === 'history') return ok(localSaves.history());
       if (action === 'stats') return ok(localSaves.stats());
@@ -5342,22 +5552,13 @@ function renderChoices() {
     const home = homeCampus(), homeName = (campusIndex.find(c => c.id === home) || {}).short;
     const button = (id, html, onClick) => {
       const b = document.createElement('button');
-      b.className = 'secondary'; b.id = id; b.innerHTML = html; b.addEventListener('click', onClick);
+      b.className = 'link'; b.type = 'button'; b.id = id; b.innerHTML = html; b.addEventListener('click', onClick);
       box.append(b);
     };
-    const status = document.createElement('p');
-    status.className = 'note homeStatus';
-    if (!home || home === pack.id) {
-      status.textContent = '🏠 Your home university';
-      box.append(status);
-      button('changeCampus', `🗺 <span class="long">Visit another campus <small>${campusIndex.length}</small></span><span class="short">Other campus</span>`, () => showCanada('visit'));
-      button('changeHome', 'Change home', () => showCanada('home'));
-    } else {
-      status.textContent = `Visiting · your home is ${homeName || home}`;
-      box.append(status);
-      button('makeHome', '🏠 Make this my home', () => { store.set('home', pack.id); renderChoices(); });
+    button('changeCampus', 'Change campus', () => showCanada('visit'));
+    if (home && home !== pack.id) {
+      button('makeHome', 'Make this home', () => { store.set('home', pack.id); renderChoices(); });
       button('goHome', `Back to ${homeName || 'home'}`, () => pickCampus(home));
-      button('changeCampus', '🗺 Visit another', () => showCanada('visit'));
     }
   }
   for (const c of campusIndex.length > 6 ? [] : campusIndex) {
@@ -5375,6 +5576,7 @@ function renderChoices() {
   for (const b of document.querySelectorAll('#modeChoice button')) b.setAttribute('aria-checked', String(b.dataset.mode === chosenMode));
   $('dailyDate').textContent = !STATIC || packDaily(campusDate()) ? campusDate() : '';
   $('difficultySelect').disabled = chosenMode === 'daily';
+  $('diffChips').classList.toggle('hidden', chosenMode === 'daily');
   renderDifficultyHelp();
   // In the Java app, Java is the source of truth for today's daily (it survives app restarts);
   // the website keeps it in browser storage.
@@ -5386,9 +5588,10 @@ function renderChoices() {
   const resumable = server ? serverDaily.status === 'inProgress' : storedDailyRun();
   const restartable = server ? false : legacyDailyRestart();
   $('viewDailyResult').classList.toggle('hidden', !saved);
-  $('startBtn').disabled = chosenMode === 'daily' && !resumable && !restartable && (Boolean(played) || claimed);
+  $('startBtn').disabled = chosenMode === 'daily' && !resumable && !restartable
+    && (Boolean(played) || claimed || (STATIC && !packDaily(campusDate())));
   $('startBtn').innerHTML = chosenMode === 'daily' && resumable ? 'Resume daily'
-    : chosenMode === 'daily' && restartable ? 'Restart daily' : 'Start <kbd>Enter</kbd>';
+    : chosenMode === 'daily' && restartable ? 'Restart daily' : chosenMode === 'daily' ? "Play today's puzzle" : 'Play';
   if (chosenMode === 'daily' && !STATIC && serverDailyLoading) {
     // Wait for Java's answer rather than guessing from browser storage.
     $('startBtn').disabled = true;
@@ -5398,19 +5601,21 @@ function renderChoices() {
     return;
   }
   $('modeNote').textContent = chosenMode === 'daily'
-    ? (resumable ? "Continue today's daily from where you left off."
-      : restartable ? "Your earlier run couldn't be restored. You can restart today's puzzle once."
-      : played === 'unfinished' ? "You started today's daily without finishing it. Come back tomorrow, or play unlimited."
-      : played ? `You've played today's daily: ${played} / 1000. View your result or play unlimited.`
-      : claimed ? "You've started today's daily. Come back tomorrow, or play unlimited."
-      : 'One try. Everyone gets the same puzzle today, on normal difficulty.')
-    : 'Fresh random rounds, as many as you like.';
+    ? (resumable ? 'Pick up where you left off'
+      : restartable ? "Your run couldn't be restored: one restart allowed"
+      : played === 'unfinished' ? 'Daily used · new puzzle tomorrow'
+      : played ? `Today: ${played} / 1000 · new puzzle tomorrow`
+      : claimed ? 'Daily used · new puzzle tomorrow'
+      : STATIC && !packDaily(campusDate()) ? 'No daily today · try Unlimited'
+      : 'One try · same puzzle for everyone')
+    : $('difficultyHelp').textContent;
 }
 // ---------- light setting: Live (the campus's own time of day), Day or Night ----------
 const lookSetting = () => ['day', 'night'].includes(store.get('look')) ? store.get('look') : 'live';
 function renderLookChoice() {
   for (const b of document.querySelectorAll('#lookChoice button')) b.setAttribute('aria-checked', String(b.dataset.look === lookSetting()));
-  $('liveLook').textContent = '· ' + LOOKS[liveLook(ORIGIN[1], ORIGIN[0])].label.toLowerCase();
+  $('liveLook').textContent = '· ' + LOOKS[liveLook(ORIGIN[1], ORIGIN[0])].label.toLowerCase()
+    + (WEATHER ? ` · ${WEATHER.label}, ${Math.round(WEATHER.temp)}°` : '');
 }
 for (const b of document.querySelectorAll('#lookChoice button, #modeChoice button')) b.dataset.sfx = 'ui-select';
 for (const b of document.querySelectorAll('#lookChoice button')) {
@@ -5423,9 +5628,8 @@ for (const b of document.querySelectorAll('#lookChoice button')) {
 function renderDifficultyHelp() {
   const chosen = $('difficulty').dataset.value || 'normal';
   const option = difficultyOptions.find(item => item.name === chosen) || difficultyOptions.find(item => item.name === 'normal');
-  if (option) $('difficultyHelp').textContent = chosenMode === 'daily'
-    ? `Daily always uses Normal (${option.checks} checks, ${option.zoneRadius} m zone).`
-    : `${option.checks} checks · ${option.zoneRadius} m zone · start ${option.minStartDistance}–${option.maxStartDistance} m away`;
+  if (option) $('difficultyHelp').textContent = `${option.checks} checks · ${option.zoneRadius} m zone`;
+  for (const b of $('diffChips').children) b.setAttribute('aria-checked', String(b.dataset.value === chosen));
 }
 async function loadDifficultyOptions() {
   const response = await api('difficulties');
@@ -5445,7 +5649,15 @@ async function loadDifficultyOptions() {
     $('difficulty').dataset.value = select.value;
     store.set('difficulty', select.value);
     renderDifficultyHelp();
+    if (chosenMode !== 'daily') $('modeNote').textContent = $('difficultyHelp').textContent;
   });
+  $('diffChips').replaceChildren(...difficultyOptions.map(option => {
+    const b = document.createElement('button');
+    b.className = 'secondary'; b.type = 'button'; b.dataset.value = option.name; b.dataset.sfx = 'ui-select';
+    b.setAttribute('role', 'radio'); b.textContent = option.name[0].toUpperCase() + option.name.slice(1);
+    b.addEventListener('click', () => { select.value = option.name; select.dispatchEvent(new Event('change')); });
+    return b;
+  }));
   renderDifficultyHelp();
 }
 for (const b of document.querySelectorAll('#modeChoice button')) {
@@ -5595,13 +5807,21 @@ $('practiceBtn').addEventListener('click', () => { if (game.phase === 'title') s
 const closeSettings = () => hide('settings');
 $('settingsBtn').addEventListener('click', () => { show('settings'); $('settingsClose').focus(); });
 $('settingsClose').addEventListener('click', closeSettings);
+$('changeHomeBtn').addEventListener('click', () => { if (game.phase !== 'title') return; closeSettings(); showCanada('home'); });
+/** The title glides off (name up, buttons down) while the camera starts its dive to the start point. */
+function leaveTitle() {
+  const title = $('title');
+  if (calm()) { title.classList.add('hidden'); return; }
+  title.classList.add('leaving');
+  setTimeout(() => { title.classList.add('hidden'); title.classList.remove('leaving'); }, 500);
+}
 $('settings').addEventListener('click', e => { if (e.target.id === 'settings') closeSettings(); });
 /** New players (never finished or skipped the practice) see it highlighted in gold. */
 function markPractice() {
   const fresh = !store.get(PRACTICE_SEEN);
   $('practiceBtn').classList.toggle('secondary', !fresh);
   $('practiceBtn').classList.toggle('pulse', fresh);
-  $('practiceBtn').innerHTML = `${fresh ? '★ ' : ''}<span class="long">Guided practice</span><span class="short">Practice</span>`;
+  $('practiceBtn').textContent = fresh ? 'New here? Try a guided practice round' : 'Guided practice';
   $('practiceBtn').title = fresh ? 'New here? A guided round, step by step' : 'A guided round, step by step';
 }
 markPractice();
@@ -5609,7 +5829,6 @@ markPractice();
 async function startRound(practiceRound = false) {
   // Practice never touches the daily, so it starts even when today's daily is done (Start is disabled then).
   if (game.phase !== 'title' || (practiceRound !== true && $('startBtn').disabled)) return;
-  closeCampusGuide();   // never open during a round
   practice.on = practiceRound === true;
   if (!practice.on && chosenMode === 'daily' && !STATIC && serverDaily?.status === 'inProgress') {
     game.phase = 'starting';   // Enter on the focused button also clicks it: only one resume may run
@@ -5643,7 +5862,7 @@ async function startRound(practiceRound = false) {
     .then(res => res.ok ? res.json() : null).catch(() => null) : null;
   const r = await api('start', { campus: pack.id, mode: practice.on ? 'practice' : chosenMode, difficulty: chosenMode === 'daily' || practice.on ? 'normal' : $('difficulty').dataset.value || 'normal', given });
   if (r.status !== 200) { game.phase = 'title'; $('loading').textContent = r.body.error || 'Could not start. Retry.'; return; }
-  hide('title');
+  leaveTitle();
   game.orbiting = false;
   game.roundId = r.body.roundId;
   game.mode = r.body.mode; game.date = r.body.date;
@@ -5673,7 +5892,7 @@ async function startRound(practiceRound = false) {
     .then(() => { if (!game.cluePhoto && !game.clueText) toast('NO ZONE CLUE', 'warm', 'No photo or clue for this zone. Use your checks.'); });
   $('mapBtn').classList.remove('pulse');
   sound('round-start');
-  loopSound(ambienceFor());
+  loopAmbience();
   if (practice.on) coachEvent('started');
   else toast('1. FIND THE ZONE', 'warm', `${TOUCH ? 'Tap' : 'Click'} the ground to drop a pin, ${TOUCH ? 'tap' : 'click'} it again to walk there, then check.`);
 }
@@ -5696,6 +5915,21 @@ let last = performance.now(), studentsPainted = 0;
 const CAMERA_EASE = 0.12;   // seconds for keyboard camera moves to reach (or leave) full speed
 const camVelocity = { fwd: 0, side: 0, turn: 0, tilt: 0, lift: 0 };
 const compassShown = { bearing: NaN, hint: undefined };
+let stormNext = 0;
+/** A storm during a round: now and then one soft lightning flash (none with reduced motion), then distant thunder. */
+function stormTick(now) {
+  if (!LOOK_PHASES.has(game.phase)) return;
+  if (!stormNext) { stormNext = now + 4000 + Math.random() * 8000; return; }
+  if (now < stormNext) return;
+  stormNext = now + 8000 + Math.random() * 14000;
+  if (!REDUCED_MOTION.matches) {
+    LOOK_UNIFORMS.lookTint.value.setRGB(...LOOK.tint.map(v => v * 1.7));
+    map.triggerRepaint();
+    setTimeout(() => { setLookUniforms(); map.triggerRepaint(); }, 90);
+  }
+  setTimeout(() => sound('thunder'), 800 + Math.random() * 1800);
+}
+
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
@@ -5729,7 +5963,9 @@ function frame(now) {
   }
   // Students keep walking: about 20 redraws a second is smooth at their pace and leaves the GPU idle in between
   // (a moving camera redraws every frame anyway).
-  if (scene3d.layer?.students && now - studentsPainted >= 50) { studentsPainted = now; map.triggerRepaint(); }
+  const falling = scene3d.layer?.precip;   // rain and snow move every frame they're drawn: about 30 a second
+  if ((scene3d.layer?.students || falling) && now - studentsPainted >= (falling ? 33 : 50)) { studentsPainted = now; map.triggerRepaint(); }
+  if (WEATHER?.live && WEATHER.kind === 'storm') stormTick(now);
   requestAnimationFrame(frame);
 }
 
@@ -6000,6 +6236,9 @@ $('viewDailyResult').addEventListener('click', () => {
 $('mapBtn').addEventListener('click', () => toggleMapView(true));
 $('mapBack').addEventListener('click', () => toggleMapView(false));
 $('mapCheck').addEventListener('click', () => doCheck());
+$('mapZoomIn').addEventListener('click', () => map.zoomIn({ duration: 250 }));
+$('mapZoomOut').addEventListener('click', () => map.zoomOut({ duration: 250 }));
+$('mapMe').addEventListener('click', () => { if (game.pos) map.easeTo({ center: game.pos, duration: 500 }); });
 $('checkBtn').addEventListener('click', doCheck);
 // A spoiler-free summary to compare with friends (no building name, no route).
 $('shareBtn').addEventListener('click', async () => {
@@ -6045,7 +6284,16 @@ for (const card of document.querySelectorAll('.hintcard')) {
   ORIGIN = [(pack.bounds.west + pack.bounds.east) / 2, (pack.bounds.south + pack.bounds.north) / 2];
   // The look is fixed for this visit (and so for the whole round): Live follows the campus's own sky right now.
   // ?look=dawn|day|golden|night shows one preset on demand (demos and testing); otherwise the Light setting decides.
-  LOOK = LOOKS[params.get('look')] || chooseLook(lookSetting(), ORIGIN[1], ORIGIN[0]);
+  // The weather: always for snow on the ground; on the sky and in the air only with Light on Live (or ?weather=).
+  const forcedWeather = params.get('weather');
+  WEATHER = readWeather(forcedWeather ? null : await fetchWeather(ORIGIN[1], ORIGIN[0]), forcedWeather);
+  if (WEATHER) {
+    WEATHER.live = !!forcedWeather || (lookSetting() === 'live' && !params.get('look'));
+    if (WEATHER.snowDepth != null) SEASON.snow = WEATHER.snowDepth >= 0.02 || (WEATHER.kind === 'snow' && WEATHER.temp <= 1);
+  }
+  const timeOfDay = LOOKS[params.get('look')] || chooseLook(lookSetting(), ORIGIN[1], ORIGIN[0]);
+  LOOK = WEATHER?.live ? weathered(timeOfDay, WEATHER) : timeOfDay;
+  applySeasonToMap();
   SUN = [Math.sin(LOOK.az * Math.PI / 180), Math.cos(LOOK.az * Math.PI / 180)];
   SUN_HEIGHT = LOOK.height;
   setLookUniforms();
