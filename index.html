@@ -794,16 +794,19 @@ function isOpen(p) {
   return c >= 0 && r >= 0 && c < grid.cols && r < grid.rows && !grid.blocked[r * grid.cols + c];
 }
 
-// ---------- camera collision (like Roblox's) ----------
+// ---------- camera assist: keep the mascot in view ----------
 /**
- * The camera keeps the distance you chose (the zoom) unless a building stands between it and the point it orbits;
- * then it slides in along that line to just outside the wall, and back out to your distance once the way is clear.
- * The zoom you chose is `want`; `set` is the zoom this last gave the map, so any other zoom change is the player's.
+ * When a building stands between the camera and the mascot, the camera cranes up (tilts towards top-down) just far
+ * enough to see him over it, then eases back to the pitch you chose once the way is clear. It never snaps: it lifts
+ * quickly and settles slowly, and it waits while the camera is flying or you have panned away from the mascot.
+ * `lift` is how many degrees of pitch the assist has taken off the pitch you chose.
  */
-const CAMERA_GAP = 1.5;              // metres kept between the camera and a wall
-const PLAYER_MAX_ZOOM = 22;          // as close as you can zoom yourself; collision may go closer (MAP_MAX_ZOOM)
-const MAP_MAX_ZOOM = 24;             // about 4 m from the centre at street-level pitch
-const cameraGuard = { want: null, set: null };
+const PLAYER_MAX_ZOOM = 22;
+const ASSIST_SIDE = 1.8;             // metres either side of his middle that must be in sight too
+const ASSIST_CHEST = 1.2;            // metres up the mascot the camera keeps in sight (most of him)
+const ASSIST_MIN_PITCH = 8;          // it may crane up as far as nearly straight down
+const ASSIST_LIFT_TIME = 0.12, ASSIST_SETTLE_TIME = 0.6;   // seconds to close most of the gap, up and back
+const cameraAssist = { lift: 0 };
 const metresPerCssPixel = (zoom, lat) => 40075016.686 * Math.cos(lat * Math.PI / 180) / (512 * 2 ** zoom);
 /** Is the grid solid at x, y metres from its south-west corner and z metres up? */
 function solidAt(x, y, z) {
@@ -812,41 +815,43 @@ function solidAt(x, y, z) {
   const i = r * grid.cols + c;
   return z >= grid.base[i] && z < grid.height[i];
 }
-/**
- * How far the camera can be from the centre, along its line of sight, before a building is in the way (at most
- * `distance`). If the centre is inside a building (looking at a roof), the ray first leaves that building.
- */
-function clearDistance(centre, bearing, pitch, distance) {
+/** Does a building block the line from the mascot's chest at `at` to a camera this far away at this bearing and pitch? */
+function viewBlocked(at, bearing, pitch, distance) {
   const tilt = pitch * Math.PI / 180, back = (bearing + 180) * Math.PI / 180;
   const dx = Math.sin(back) * Math.sin(tilt), dy = Math.cos(back) * Math.sin(tilt), dz = Math.cos(tilt);
-  const reach = Math.min(distance, dz > 1e-3 ? (grid.top + CAMERA_GAP) / dz : distance);   // above the roofs: clear
-  const x0 = (centre[0] - grid.west) * M_LON, y0 = (centre[1] - grid.south) * M_LAT;
-  let leaving = true;
-  for (let s = 0; s <= reach; s += 0.4) {
-    const solid = solidAt(x0 + dx * s, y0 + dy * s, dz * s);
-    if (leaving) { leaving = solid; continue; }
-    if (solid) return Math.max(0.5, s - CAMERA_GAP);
+  const above = dz > 1e-3 ? (grid.top - ASSIST_CHEST) / dz : distance;   // past the tallest roof: clear
+  const reach = Math.min(distance, above);
+  const x0 = (at[0] - grid.west) * M_LON, y0 = (at[1] - grid.south) * M_LAT;
+  // Three sightlines: his middle and either side of him (a wall's edge beside him hides half his body).
+  const sx = Math.cos(back), sy = -Math.sin(back);
+  for (const side of [0, -ASSIST_SIDE, ASSIST_SIDE]) {
+    const ox = x0 + sx * side, oy = y0 + sy * side;
+    for (let s = 1; s <= reach; s += 0.5) if (solidAt(ox + dx * s, oy + dy * s, ASSIST_CHEST + dz * s)) return true;
   }
-  return distance;
+  return false;
 }
-/** Runs on every camera move, before the frame is drawn, so the camera is never seen inside a wall. */
-function keepCameraClear() {
-  const tr = map.transform, zoom = tr.zoom;
-  if (!grid.base || !LOOK_PHASES.has(game.phase) || game.mapView) {
-    if (cameraGuard.set !== null && zoom > PLAYER_MAX_ZOOM) tr.zoom = PLAYER_MAX_ZOOM;   // leaving: back in range
-    cameraGuard.set = null;
-    if (grid.base) setAvatarFade(Infinity);
-    return;
+/** The pitch the camera should have: the one you chose, or as little less as shows the mascot. */
+function assistedPitch(chosen) {
+  const tr = map.transform, centre = tr.center;
+  const distance = tr.cameraToCenterDistance * metresPerCssPixel(tr.zoom, centre.lat);
+  for (let pitch = chosen; pitch > ASSIST_MIN_PITCH; pitch -= 2) {
+    if (!viewBlocked(game.pos, tr.bearing, pitch, distance)) return pitch;
   }
-  if (cameraGuard.set === null || Math.abs(zoom - cameraGuard.set) > 1e-6) cameraGuard.want = Math.min(zoom, PLAYER_MAX_ZOOM);
-  const want = cameraGuard.want, centre = tr.center;
-  const pixels = tr.cameraToCenterDistance || 1.5 * map.getCanvas().clientHeight;
-  const distance = pixels * metresPerCssPixel(want, centre.lat);
-  const clear = clearDistance([centre.lng, centre.lat], tr.bearing, tr.pitch, distance);
-  const need = Math.min(MAP_MAX_ZOOM, want + Math.log2(distance / clear));
-  if (Math.abs(need - zoom) > 1e-6) tr.zoom = need;
-  cameraGuard.set = tr.zoom;
-  setAvatarFade(pixels * metresPerCssPixel(tr.zoom, centre.lat));
+  return ASSIST_MIN_PITCH;
+}
+/** Each frame: ease the pitch towards what keeps the mascot in view. */
+function assistCamera(dt) {
+  if (map.isEasing()) { cameraAssist.lift = 0; return; }   // a flight sets its own pitch; never fight it
+  const following = grid.base && game.pos && LOOK_PHASES.has(game.phase) && !game.mapView
+    && distOf([map.getCenter().lng, map.getCenter().lat], game.pos) < 6;
+  const chosen = map.getPitch() + cameraAssist.lift;
+  const want = following ? chosen - assistedPitch(chosen) : 0;
+  const time = want > cameraAssist.lift ? ASSIST_LIFT_TIME : ASSIST_SETTLE_TIME;
+  let lift = cameraAssist.lift + (want - cameraAssist.lift) * (1 - Math.exp(-dt / time));
+  if (Math.abs(want - lift) < 0.05) lift = want;
+  if (lift === cameraAssist.lift) return;
+  cameraAssist.lift = lift;
+  map.jumpTo({ pitch: chosen - lift });
 }
 
 /** The avatar's body (a little wider than the server's check) must stay clear, so the server never refuses a move. */
@@ -2035,21 +2040,7 @@ function lampHalos(points, z, radius, strength) {
  * through roofs. Rebuilt with the mascot (drawAvatar); hidden on the map, which has its dot.
  */
 const AVATAR_XRAY_PITCH = 25;
-/**
- * Like Roblox, the mascot turns see-through as the camera comes close (a wall behind you pulls it in), so he never
- * fills the screen: fully solid from AVATAR_FADE_FAR metres, down to AVATAR_FADE_MIN at AVATAR_FADE_NEAR.
- */
-const AVATAR_FADE = { value: 1 }, OUTLINE_FADE = { value: 1 };   // the border fades faster, so it never tints the view
-const AVATAR_FADE_NEAR = 5, AVATAR_FADE_FAR = 16, AVATAR_FADE_MIN = 0.15;
-function setAvatarFade(cameraMetres) {
-  const t = Math.min(1, Math.max(0, (cameraMetres - AVATAR_FADE_NEAR) / (AVATAR_FADE_FAR - AVATAR_FADE_NEAR)));
-  const fade = Math.round((AVATAR_FADE_MIN + (1 - AVATAR_FADE_MIN) * t) * 20) / 20;
-  if (fade === AVATAR_FADE.value) return;
-  AVATAR_FADE.value = fade;
-  OUTLINE_FADE.value = fade ** 3;
-  if (avatarOnTop) avatarOnTop.opacity = fade;
-  if (map.getLayer('avatar')) map.setPaintProperty('avatar', 'fill-extrusion-opacity', fade);
-}
+const AVATAR_FADE = { value: 1 }, OUTLINE_FADE = { value: 1 };   // opacity of the mascot and of his border
 const VIEW_WIDTH = { value: 800 };
 const OUTLINE_PASSES = [[2.2, '#1b1f3a', 10], [1.1, '#ffd23f', 11]];   // [width in drawing-buffer pixels, colour, order]
 function outlineMaterial(width, colour) {
@@ -2295,7 +2286,7 @@ function applyLookToMap() {
 
 function initMap() {
   map = new maplibregl.Map({
-    container: 'map', style: buildStyle(), pixelRatio: PIX, maxPitch: 78, maxZoom: MAP_MAX_ZOOM,
+    container: 'map', style: buildStyle(), pixelRatio: PIX, maxPitch: 78, maxZoom: PLAYER_MAX_ZOOM,
     center: [-79.3955, 43.6629], zoom: 15.6,
     pitch: 60, bearing: -20, attributionControl: { compact: true }, fadeDuration: 0,
     canvasContextAttributes: { antialias: false, preserveDrawingBuffer: DEBUG },
@@ -2311,8 +2302,6 @@ function initMap() {
   Object.defineProperty(transform, 'farZ', { configurable: true,
     get() { return Math.max(rawFar || 0, 3000 * (this._pixelPerMeter || 0)); },
     set(v) { rawFar = v; } });
-  map.on('move', keepCameraClear);   // fired after each camera change and before that frame is drawn
-  map.on('resize', () => { keepCameraClear(); map.triggerRepaint(); });   // a taller window moves the camera back
   map.on('styleimagemissing', e => { if (GROUND_PATTERNS[e.id]) map.addImage(e.id, GROUND_PATTERNS[e.id](), { pixelRatio: 1 }); });
   return new Promise(resolve => map.on('load', resolve));
 }
@@ -4250,8 +4239,21 @@ const LocalRules = (() => {
   const zoneBuildings = z => pack.buildings.filter(b => inZone(z, b.center));
 
   /** Start spots: footpath points on open ground, which are outdoors and well connected. */
+  const START_CLEARANCE = 8;
+  function roomyAt(p, metres) {
+    const reach = Math.ceil(metres / CELL), c0 = colOf(p[0]), r0 = rowOf(p[1]);
+    for (let r = r0 - reach; r <= r0 + reach; r++) for (let c = c0 - reach; c <= c0 + reach; c++) {
+      if ((r - r0) ** 2 + (c - c0) ** 2 > reach * reach || c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) continue;
+      if (grid.blocked[r * grid.cols + c]) return false;
+    }
+    return true;
+  }
   function cells() {
-    if (!openCells) openCells = pack.walkways.nodes.filter(p => bodyClear(p));
+    if (!openCells) {   // roomy starts first (mirrors OpenSpace.roomyCells), so a round never begins against a wall
+      const clear = pack.walkways.nodes.filter(p => bodyClear(p));
+      const roomy = clear.filter(p => roomyAt(p, START_CLEARANCE));
+      openCells = roomy.length ? roomy : clear;
+    }
     return openCells;
   }
 
@@ -5439,6 +5441,8 @@ function resetRound() { location.reload(); }
 
 // ---------- loop ----------
 let last = performance.now(), studentsPainted = 0;
+const CAMERA_EASE = 0.12;   // seconds for keyboard camera moves to reach (or leave) full speed
+const camVelocity = { fwd: 0, side: 0, turn: 0, tilt: 0, lift: 0 };
 const compassShown = { bearing: NaN, hint: undefined };
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000);
@@ -5447,9 +5451,14 @@ function frame(now) {
     map.jumpTo({ bearing: map.getBearing() + dt * 4 });
   } else if (LOOK_PHASES.has(game.phase) && !game.mapView) {
     if (game.phase === 'walk') renderHud();
+    assistCamera(dt);
     const k = game.keys, on = (a, b) => (k[a] ? 1 : 0) - (k[b] ? 1 : 0);
-    const fwd = on('fwd', 'back'), side = on('strafeRight', 'strafeLeft'), turn = on('right', 'left');
-    const tilt = on('tiltUp', 'tiltDown'), lift = on('up', 'down');
+    // Keys set a target speed; the camera speeds up and slows down into it instead of starting and stopping dead.
+    const target = { fwd: on('fwd', 'back'), side: on('strafeRight', 'strafeLeft'), turn: on('right', 'left'),
+      tilt: on('tiltUp', 'tiltDown'), lift: on('up', 'down') };
+    const v = camVelocity, blend = 1 - Math.exp(-dt / CAMERA_EASE);
+    for (const key in target) { v[key] += (target[key] - v[key]) * blend; if (Math.abs(v[key]) < 0.01 && !target[key]) v[key] = 0; }
+    const { fwd, side, turn, tilt, lift } = v;
     if (fwd || side || turn || tilt || lift) {
       game.orbiting = false;
       if (fwd || side) map.panBy([side * 520 * dt, -fwd * 520 * dt], { duration: 0 });
