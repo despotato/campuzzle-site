@@ -615,6 +615,7 @@
       </div>
       <div class="choice"><label class="label" for="textSize">Text size</label>
         <input type="range" id="textSize" min="1" max="1.75" step="0.05" value="1"><small id="textSizeValue">100%</small></div>
+      <div class="choice"><span class="label">Your saves</span><button class="secondary" id="saveExport" type="button">Export</button><button class="secondary" id="saveImport" type="button">Import</button><input type="file" id="saveFile" accept="application/json,.json" hidden><small id="saveNote">Rounds, dailies and achievements live in this browser. Export a save file to keep them or move them to another device.</small></div>
       <div class="choice"><span class="label">Sound</span><button class="secondary soundToggle" data-sfx type="button">🔊 Sound on</button></div>
       <div id="difficulty" data-value="normal" class="choice">
         <label class="label" for="difficultySelect">Difficulty</label>
@@ -693,13 +694,12 @@ const DEBUG = params.get('debug') === '1';
 // Without the Java server (e.g. on GitHub Pages) the page plays with an in-browser copy of the rules.
 const STATIC = params.get('static') === '1' || !['127.0.0.1', 'localhost'].includes(location.hostname);
 const $ = id => document.getElementById(id);
-if (!STATIC) {
-  $('historyBtn').classList.remove('hidden');
-  $('historyBtn').addEventListener('click', openHistory);
-  $('historyClose').addEventListener('click', () => hide('history'));
-  $('historyTab').addEventListener('click', openHistory);
-  $('statsTab').addEventListener('click', openStats);
-}
+// History and Stats: from the Java app's saved rounds, or on the website from this browser (localSaves).
+$('historyBtn').classList.remove('hidden');
+$('historyBtn').addEventListener('click', openHistory);
+$('historyClose').addEventListener('click', () => hide('history'));
+$('historyTab').addEventListener('click', openHistory);
+$('statsTab').addEventListener('click', openStats);
 const HEAT_COLORS = { hot: '#ff4d2e', warm: '#ff9f1c', cool: '#4cc9f0', cold: '#6f8cff' };
 // Labels with text on a heat colour: the same hues, deepened where white reads better (all at least 4.5:1).
 const HEAT_CHIPS = { hot: ['#d63a1c', '#ffffff'], warm: ['#ff9f1c', '#1b1f3a'], cool: ['#4cc9f0', '#1b1f3a'], cold: ['#4a63d8', '#ffffff'] };
@@ -1704,6 +1704,28 @@ function glowTexture(inner, outer) {
   t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
+/** A lamp's ironwork as one geometry: boxes with simple face shading (lit tops, darker sides), like the students. */
+function lampIron() {
+  const boxes = [   // [width, height, z bottom, colour]
+    [0.62, 0.32, 0, '#2c313c'], [0.42, 0.26, 0.32, '#363c48'], [0.2, 3.3, 0.58, '#3a3f4c'],
+    [0.34, 0.12, 1.5, '#4a5060'], [0.36, 0.14, 3.86, '#4a5060'],
+    [0.74, 0.1, 4.6, '#2c313c'], [0.5, 0.12, 4.7, '#363c48'], [0.24, 0.12, 4.82, '#3a3f4c'], [0.08, 0.22, 4.94, '#4a5060'],
+  ];
+  const parts = boxes.map(([w, h, z, colour]) => shadedBox(w, w, h, 0, 0, z, colour));
+  for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) parts.push(shadedBox(0.07, 0.07, 0.62, x * 0.25, y * 0.25, 3.99, '#2c313c'));   // lantern frame
+  return mergeGeometries(parts);
+}
+function shadedBox(w, d, h, x, y, z, colour) {
+  const g = new THREE.BoxGeometry(w, d, h).toNonIndexed();
+  g.translate(x, y, z + h / 2);
+  const n = g.attributes.normal.array, c = new THREE.Color(colour), colors = [];
+  for (let i = 0; i < n.length; i += 3) {
+    const light = n[i + 2] > 0.5 ? 1.25 : n[i] > 0.5 || n[i + 1] < -0.5 ? 0.8 : 1;
+    colors.push(c.r * light, c.g * light, c.b * light);
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  return g;
+}
 /** The 3D layer's drawing-buffer height in pixels (it renders at the map's low pixel ratio): sizes lamp halos. */
 const VIEW_HEIGHT = { value: 600 };
 const HALO_MIN_PX = 3;   // drawing-buffer pixels: the smallest a lamp's glow gets, however far away
@@ -1813,9 +1835,10 @@ function buildLamps(strength) {
     group.add(mesh);
     return mesh;
   };
-  const post = new THREE.BoxGeometry(0.25, 0.25, 4.2); post.translate(0, 0, 2.1);
-  instanced(post, withLook(new THREE.MeshBasicMaterial({ color: 0x3a3f4c })), lamps, 0);
-  instanced(new THREE.BoxGeometry(0.7, 0.7, 0.45), new THREE.MeshBasicMaterial({ color: 0xffe6a8 }), lamps, 4.35);
+  // A campus lantern: plinth, post with collars, a framed glass lantern (the lit part), a stepped roof and a finial.
+  instanced(lampIron(), withLook(new THREE.MeshBasicMaterial({ vertexColors: true })), lamps, 0);
+  const glass = new THREE.BoxGeometry(0.46, 0.46, 0.6); glass.translate(0, 0, 4.0 + 0.3);
+  instanced(glass, new THREE.MeshBasicMaterial({ color: 0xffe6a8 }), lamps, 0);
   const additive = (texture, opacity) => new THREE.MeshBasicMaterial({ map: texture, transparent: true, depthWrite: false,
     blending: THREE.AdditiveBlending, opacity, side: THREE.DoubleSide });
   const pool = additive(glowTexture('rgba(255,214,140,0.9)', 'rgba(255,170,80,0.35)'), 0.55 * strength);
@@ -1825,7 +1848,7 @@ function buildLamps(strength) {
   pools.renderOrder = doorPools.renderOrder = -1;
   // Halos: camera-facing glow sprites never smaller than a few screen pixels, so a distant lamp keeps a steady size
   // through the pixel filter instead of flickering in and out as it falls between the coarse pixels.
-  group.add(lampHalos(lamps, 4.35, 1.6, strength), lampHalos(doors, 3.2, 1.28, strength));
+  group.add(lampHalos(lamps, 4.3, 1.6, strength), lampHalos(doors, 3.2, 1.28, strength));
   group.userData.flat = true;
   group.traverse(o => { o.userData.flat = true; });
   return group;
@@ -3172,6 +3195,7 @@ async function onBuildingClick(e) {
 // ---------- reveal, results, replay ----------
 async function finish(result, saveError) {
   game.phase = 'done'; game.result = result;
+  if (STATIC && !practice.on) localSaves.add(result);   // the Java app saves its own rounds
   setTimeout(loadTraffic, 1500);   // your own walk joins the crowd
   if (game.mode === 'daily') {
     const date = game.date || campusDate();
@@ -4382,6 +4406,9 @@ const LocalRules = (() => {
       if (action === 'guide') return ok({ type: 'guide', campusId: pack.id, campus: pack.campus, landmarks: guideEntries() });
       if (action === 'landmark') return guideLandmark(Number(body.landmarkId));
       if (action === 'start') return start(body);
+      if (action === 'history') return ok(localSaves.history());
+      if (action === 'stats') return ok(localSaves.stats());
+      if (action === 'recap') { const r = localSaves.recap(body.round); return r ? ok(r) : fail('That round is no longer saved in this browser.'); }
       if (!round || body.round !== round.id) return fail('This round has ended or was replaced. Start a new round.');
       switch (action) {
         case 'move': return move(body);
@@ -4399,6 +4426,109 @@ const LocalRules = (() => {
 const store = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set: (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* private mode: fine */ } },
   remove: k => { try { localStorage.removeItem(k); } catch (e) { /* private mode: fine */ } } };
+/**
+ * The website's saved rounds (the Java app keeps its own): every finished round in this browser's storage, newest
+ * first, so History, recaps and Stats work without a server. Same shapes as the Java app's answers
+ * (ExplorePresenter.history/recap, PlayerStatsPresenter, PlayerRecord). Routes are thinned to keep storage small.
+ */
+const localSaves = (() => {
+  const KEY = 'rounds', LIMIT = 200, ROUTE_POINTS = 240;
+  const all = () => { try { return JSON.parse(store.get(KEY) || '[]'); } catch (e) { return []; } };
+  const thin = line => !Array.isArray(line) || line.length <= ROUTE_POINTS ? line
+    : line.filter((_, i) => i % Math.ceil(line.length / ROUTE_POINTS) === 0 || i === line.length - 1);
+  const write = rounds => {
+    for (let keep = Math.min(rounds.length, LIMIT); keep > 0; keep = Math.floor(keep * 0.8)) {
+      store.set(KEY, JSON.stringify(rounds.slice(0, keep)));
+      if (store.get(KEY)?.length) return;   // stored (a full storage quietly refuses: keep fewer)
+    }
+  };
+  const id = () => globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2);
+  return {
+    all,
+    add(result) {
+      const { summary, ...kept } = result;
+      const saved = { roundId: game.roundId && !all().some(r => r.roundId === game.roundId) ? game.roundId : id(),
+        campusId: pack.id, finishedAt: new Date().toISOString(), dailyDate: game.mode === 'daily' ? game.date || campusDate() : null,
+        mode: game.mode === 'daily' ? 'daily' : 'random', difficulty: game.mode === 'daily' ? 'normal' : $('difficulty').dataset.value || 'normal',
+        result: { ...kept, summary: summary ? { ...summary, extract: undefined } : null, route: thin(kept.route), shortestRoute: thin(kept.shortestRoute) } };
+      write([saved, ...all()]);
+    },
+    merge(rounds) {
+      const seen = new Set(all().map(r => r.roundId));
+      const merged = [...all(), ...rounds.filter(r => r?.roundId && r.result && !seen.has(r.roundId))]
+        .sort((a, b) => String(b.finishedAt).localeCompare(String(a.finishedAt)));
+      write(merged);
+      return merged.length;
+    },
+    history: () => ({ type: 'history', rounds: all().map(r => ({ roundId: r.roundId, campusId: r.campusId, finishedAt: r.finishedAt,
+      dailyDate: r.dailyDate, mode: r.mode, difficulty: r.difficulty, target: r.result.target?.name, score: r.result.score?.total ?? 0 })) }),
+    recap(roundId) {
+      const r = all().find(x => x.roundId === roundId);
+      return r && { type: 'recap', roundId: r.roundId, campusId: r.campusId, finishedAt: r.finishedAt, dailyDate: r.dailyDate,
+        mode: r.mode, difficulty: r.difficulty, result: r.result };
+    },
+    /** As PlayerRecord.from: totals, favourite hint, best per campus, daily streaks on the home campus, a histogram. */
+    stats() {
+      const rounds = all(), score = r => r.result.score?.total ?? 0, n = rounds.length;
+      const mean = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0;
+      const hints = {};
+      for (const r of rounds) if (r.result.hintLevel) hints[r.result.hintLevel] = (hints[r.result.hintLevel] || 0) + 1;
+      const favourite = Object.entries(hints).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0]?.[0] || 'none';
+      const bestScorePerCampus = {}, scoreHistogram = {};
+      for (const r of rounds) {
+        bestScorePerCampus[r.campusId] = Math.max(bestScorePerCampus[r.campusId] ?? 0, score(r));
+        const bucket = Math.min(1000, Math.floor(score(r) / 100) * 100);
+        scoreHistogram[bucket] = (scoreHistogram[bucket] || 0) + 1;
+      }
+      const home = homeCampus() || pack.id;
+      const days = new Set(rounds.filter(r => r.mode === 'daily' && r.campusId === home && r.dailyDate).map(r => r.dailyDate));
+      const dayOf = (date, delta) => { const d = new Date(date + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + delta); return d.toISOString().slice(0, 10); };
+      let longest = 0;
+      for (const day of days) if (!days.has(dayOf(day, -1))) { let run = 1; while (days.has(dayOf(day, run))) run++; longest = Math.max(longest, run); }
+      const today = campusDate();
+      let anchor = days.has(today) ? today : dayOf(today, -1), current = 0;
+      while (days.has(anchor)) { current++; anchor = dayOf(anchor, -1); }
+      return { type: 'stats', roundsPlayed: n, winRate: n ? Math.round(rounds.filter(r => r.result.won).length / n * 100) : 0,
+        averageScore: Math.round(mean(rounds.map(score))), bestScore: Math.max(0, ...rounds.map(score)),
+        averageRouteEfficiency: Math.round(mean(rounds.map(r => r.result.score?.efficiency ?? 0))), favouriteHintLevel: favourite,
+        bestScorePerCampus, currentDailyStreak: current, longestDailyStreak: longest, scoreHistogram };
+    },
+  };
+})();
+/** Everything this game keeps in the browser, as one file: rounds, dailies, achievements and settings. */
+const SAVE_KEYS = /^(rounds|achievements|home|campus|look|sound|textSize|difficulty|mode|daily:|dailyResult:|dailyRun:|claimed:|legacyRestarted:)/;
+function exportSave() {
+  const data = {};
+  try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (SAVE_KEYS.test(k)) data[k] = localStorage.getItem(k); } } catch (e) { /* private mode */ }
+  const blob = new Blob([JSON.stringify({ game: 'campuzzle', version: 1, saved: new Date().toISOString(), data }, null, 1)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `campuzzle-save-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  $('saveNote').textContent = `Saved ${localSaves.all().length} rounds to a file.`;
+}
+/** Adds a save file to this browser: rounds are merged (none lost), dailies and achievements kept where already set. */
+async function importSave(file) {
+  try {
+    const save = JSON.parse(await file.text());
+    if (save?.game !== 'campuzzle' || typeof save.data !== 'object') throw new Error('not a save');
+    for (const [k, v] of Object.entries(save.data)) {
+      if (!SAVE_KEYS.test(k) || typeof v !== 'string') continue;
+      if (k === 'rounds') { try { localSaves.merge(JSON.parse(v)); } catch (e) { /* skip a damaged list */ } }
+      else if (k === 'achievements') {
+        let mine = {}, theirs = {};
+        try { mine = JSON.parse(store.get(k) || '{}'); theirs = JSON.parse(v); } catch (e) { /* keep what parses */ }
+        store.set(k, JSON.stringify(Array.isArray(mine) ? [...new Set([...mine, ...(Array.isArray(theirs) ? theirs : [])])] : { ...theirs, ...mine }));
+      } else if (store.get(k) == null) store.set(k, v);
+    }
+    $('saveNote').textContent = `Loaded. ${localSaves.all().length} rounds saved in this browser. Reloading…`;
+    setTimeout(() => location.reload(), 1200);
+  } catch (e) {
+    $('saveNote').textContent = "That file isn't a Campuzzle save.";
+  }
+}
+$('saveExport').addEventListener('click', exportSave);
+$('saveImport').addEventListener('click', () => $('saveFile').click());
+$('saveFile').addEventListener('change', e => { if (e.target.files[0]) importSave(e.target.files[0]); e.target.value = ''; });
 /** Text size (Settings): scales every font in the page, kept between visits. */
 function setTextSize(value) {
   const size = Math.min(1.75, Math.max(1, Number(value) || 1));
