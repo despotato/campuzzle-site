@@ -6981,17 +6981,37 @@ $('mapZoomIn').addEventListener('click', () => map.zoomIn({ duration: 250 }));
 $('mapZoomOut').addEventListener('click', () => map.zoomOut({ duration: 250 }));
 $('mapMe').addEventListener('click', () => { if (game.pos) map.easeTo({ center: game.pos, duration: 500 }); });
 $('checkBtn').addEventListener('click', doCheck);
-// A spoiler-free summary to compare with friends (no building name, no route).
+// A spoiler-free summary to compare with friends (no building name, no route), dressed up with the campus mascot.
+const MASCOT_EMOJI = { raven: '🐦‍⬛', bee: '🐝', tiger: '🐯', gryphon: '🦅', hawk: '🦅', martlet: '🐦', eagle: '🦅', seahawk: '🦅',
+  bear: '🐻', dog: '🐶', beaver: '🦫', falcon: '🦅', thunderbird: '⚡', dinosaur: '🦖', bison: '🦬', carabin: '💙', horse: '🐴',
+  husky: '🐺', viking: '🛡️', lion: '🦁', mustang: '🐎' };
+const FIRST_DAILY = Date.UTC(2026, 10, 1);   // daily #1 (the packs' schedules start 2026-11-01)
+function shareText(r) {
+  const heat = { hot: '🟥', warm: '🟧', cool: '🟦', cold: '⬜', zone: '🟨' };
+  const mascot = MASCOT_EMOJI[pack.mascot?.species] || '🏫';
+  const campus = campusIndex.find(c => c.id === pack.id)?.short || $('campusName').textContent;
+  let when = 'Unlimited';
+  if (game.mode === 'daily' && /^\d{4}-\d{2}-\d{2}$/.test(game.date || '')) {
+    const [y, m, d] = game.date.split('-').map(Number), day = Date.UTC(y, m - 1, d);
+    when = `Daily #${Math.round((day - FIRST_DAILY) / 864e5) + 1} · ${new Date(day).toLocaleDateString('en', { month: 'short', day: 'numeric', timeZone: 'UTC' })}`;
+  } else { const level = $('difficulty')?.dataset.value; if (level) when += ' · ' + level[0].toUpperCase() + level.slice(1); }
+  const total = r.score.total;
+  const vibe = !r.won ? '🫠' : total >= 900 ? '🔥' : total >= 700 ? '✨' : total >= 450 ? '👍' : '🌱';
+  const hint = r.hintLevel ? `${r.hintLevel} hint 💡` : 'no hints 😎';
+  const misses = Math.max(0, r.guessesUsed - (r.won ? 1 : 0));
+  const guesses = '❌'.repeat(misses) + (r.won ? '✅' : '');
+  const verdict = !r.won ? 'it got away…' : r.guessesUsed === 1 ? 'first try!!' : `got it in ${r.guessesUsed}!`;
+  const km = r.metresWalked >= 1000 ? `${(r.metresWalked / 1000).toFixed(1)} km` : `${Math.max(0, r.metresWalked || 0)} m`;
+  const badges = (game.shownBadges || []).map(a => `${ACHIEVEMENTS.find(x => x.id === a.id)?.share || '🏅'} ${a.title}`).join(' · ');
+  return [`${mascot} Campuzzle · ${campus}`, `📅 ${when}`, `${vibe} ${total} pts · ${hint}`,
+    `🌡️ ${r.checks.map(c => heat[c.heat] || '⬜').join('') || '—'}`, `🎯 ${guesses} ${verdict}`, `👟 ${km} walked`,
+    ...(badges ? [badges] : []), location.origin + location.pathname].join('\n');
+}
 $('shareBtn').addEventListener('click', async () => {
   const r = game.result;
   if (!r) return;
-  const heat = { hot: '🟥', warm: '🟧', cool: '🟦', cold: '⬜', zone: '🟨' };
-  const checks = r.checks.map(c => heat[c.heat] || '⬜').join('');
-  const guesses = '❌'.repeat(Math.max(0, r.guessesUsed - (r.won ? 1 : 0))) + (r.won ? '✅' : '');
-  const title = game.mode === 'daily' ? `Campuzzle · ${$('campusName').textContent} daily ${game.date}` : 'Campuzzle';
-  const badges = (game.shownBadges || []).map(a => `${ACHIEVEMENTS.find(x => x.id === a.id)?.share || '🏅'} ${a.title}`).join(' · ');
-  const text = `${title}\n${r.score.total}/1000 · ${r.hintLevel || 'no'} hint\nChecks ${checks}\nGuesses ${guesses}\n${badges ? badges + '\n' : ''}${location.origin + location.pathname}`;
-  try { await navigator.clipboard.writeText(text); toast('COPIED', 'warm', 'Paste it to your friends.'); }
+  const text = shareText(r);
+  try { await navigator.clipboard.writeText(text); toast('COPIED!', 'warm', 'Paste it to your friends 💌'); }
   catch (e) { prompt('Copy your result:', text); }
 });
 for (const card of document.querySelectorAll('.hintcard')) {
