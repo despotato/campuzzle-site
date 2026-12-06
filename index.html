@@ -2982,29 +2982,38 @@ function buildPrecipitation(w) {
   geometry.setAttribute('tail', new THREE.BufferAttribute(tail, 1));
   const base = snow ? [0.96, 0.97, 1.0] : [0.72, 0.78, 0.86], drift = snow ? 0.4 : 0.6;
   const material = new THREE.ShaderMaterial({
-    uniforms: { time: { value: 0 }, centre: { value: new THREE.Vector2() }, scale: { value: 1 }, base: { value: 0 },
+    uniforms: { time: { value: 0 }, centre: { value: new THREE.Vector2() }, scale: { value: 1 }, centreZ: { value: 0 },
       drift: { value: new THREE.Vector2(w.wind[0] * drift, w.wind[1] * drift) }, speed: { value: snow ? 1.3 : 16 },
       len: { value: 1.4 }, size: { value: SIZE }, height: { value: HEIGHT }, opacity: { value: snow ? 0.9 : 0.45 },
       colour: { value: new THREE.Color().setRGB(...base.map((v, i) => Math.min(1, v * LOOK.tint[i]))) } },
     vertexShader: `attribute float tail;
-uniform float time, speed, len, size, height, scale, base;
+uniform float time, speed, len, size, height, scale, centreZ;
 uniform vec2 centre, drift;
 void main() {
-  // The whole box scales about the camera with its distance (scale), so the weather looks the same at any zoom.
+  // A world-fixed lattice of drops at a fixed scale (a power of two); the box only chooses which copy is drawn,
+  // around the point between camera and target, so drops never slide while you zoom or pan.
   vec3 p = position;
   vec2 xy = p.xy + drift * time;${snow ? '\n  xy += vec2(sin(time * 0.9 + p.z), cos(time * 0.7 + p.x)) * 0.7;' : ''}
-  xy = mod(xy, size) * scale;
-  xy = centre + mod(xy - centre + 0.5 * size * scale, size * scale) - 0.5 * size * scale;
-  vec3 at = vec3(xy, base + mod(p.z - time * speed, height) * scale) - tail * len * scale * normalize(vec3(drift, -speed));
-  gl_Position = projectionMatrix * modelViewMatrix * vec4(at, 1.0);
+  float S = size * scale, H = height * scale;
+  xy = xy * scale;
+  xy = centre + mod(xy - centre + 0.5 * S, S) - 0.5 * S;
+  float z = (p.z - time * speed) * scale;
+  z = centreZ + mod(z - centreZ + 0.5 * H, H) - 0.5 * H;
+  vec3 at = vec3(xy, z) - tail * len * scale * normalize(vec3(drift, -speed));
+  gl_Position = z < 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * modelViewMatrix * vec4(at, 1.0);   // none underground
   gl_PointSize = ${Math.max(1, Math.round(3 * PIX))}.0;
 }`,
     fragmentShader: 'uniform vec3 colour; uniform float opacity; void main() { gl_FragColor = vec4(colour, opacity); }',
     transparent: true, depthWrite: false,
   });
-  const fall = snow ? new THREE.Points(geometry, material) : new THREE.LineSegments(geometry, material);
-  fall.frustumCulled = false;
-  fall.renderOrder = 8;
+  // Two layers, each a fixed power-of-two scale, cross-faded with the camera's distance (see the render loop).
+  const fall = new THREE.Group();
+  for (let i = 0; i < 2; i++) {
+    const layer = snow ? new THREE.Points(geometry, i ? material.clone() : material) : new THREE.LineSegments(geometry, i ? material.clone() : material);
+    layer.frustumCulled = false;
+    layer.renderOrder = 8;
+    fall.add(layer);
+  }
   fall.userData.opacity = snow ? 0.9 : 0.45;
   return fall;
 }
@@ -3295,17 +3304,21 @@ function buildingLayer() {
       LOOK_UNIFORMS.lookStart.value = fogged ? ahead + LOOK.hazeNear : reach.r;
       LOOK_UNIFORMS.lookEnd.value = fogged ? ahead + LOOK.hazeFar : reach.r + 260;
       if (this.precip) {
-        const u = this.precip.material.uniforms;
-        u.time.value = performance.now() / 1000;
+        const now = performance.now() / 1000;
         // The weather falls between the camera and what it looks at, in a box scaled to the camera's distance:
         // zoomed out, the drops are bigger and nearer the lens instead of tiny specks far below.
         const eyeZ = PARALLAX_EYE.value.z, dist = Math.hypot(ahead, eyeZ);
-        const scale = Math.max(1, Math.min(14, dist / 220));
+        const level = Math.max(0, Math.min(4, Math.log2(dist / 220))), low = Math.min(3, Math.floor(level)), mix = level - low;
         const k = 0.3, mx = ex + (fx - ex) * k, my = ey + (fy - ey) * k, mz = eyeZ * (1 - k);
-        u.scale.value = scale;
-        u.centre.value.set(mx, my);
-        u.base.value = Math.max(0, mz - u.height.value * scale * 0.6);
-        u.opacity.value = this.precip.userData.opacity;
+        this.precip.children.forEach((layer, i) => {
+          const u = layer.material.uniforms;
+          u.time.value = now;
+          u.scale.value = 2 ** (low + i);
+          u.centre.value.set(mx, my);
+          u.centreZ.value = mz;
+          u.opacity.value = this.precip.userData.opacity * (i ? mix : 1 - mix);
+          layer.visible = u.opacity.value > 0.01;
+        });
       }
       const pitch = this.map.getPitch();
       LOOK_UNIFORMS.lookHazeMax.value = (fogged ? LOOK.hazeMax : 0.97) * Math.min(1, Math.max(0, (pitch - 30) / 30));
