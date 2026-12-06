@@ -606,6 +606,28 @@
   @keyframes tAPulse { 50% { transform: scale(1.08); } }
   @keyframes tABob { to { transform: translateY(-6px) rotate(45deg); } }
   @media (prefers-reduced-motion: reduce) { .tA * { animation: none !important; } }
+
+  /* ---------- map view: find a building by name ---------- */
+  #buildingFind { display: none; position: fixed; top: 12px; left: 50%; transform: translateX(-50%); width: min(340px, calc(100vw - 600px)); min-width: 220px; }
+  body:has(#mapTitle:not(.hidden)) #buildingFind { display: block; }
+  #buildingSearch { font: inherit; text-transform: uppercase; box-sizing: border-box; width: 100%; padding: 10px 14px;
+    font-size: calc(12px * var(--ts)); background: #1b1f3aee; color: var(--paper); border: 3px solid var(--paper); border-radius: 8px;
+    box-shadow: 0 3px 0 #0008; outline: none; }
+  #buildingSearch::placeholder { color: var(--paper); opacity: .6; }
+  #buildingSearch:focus { border-color: var(--gold); }
+  #buildingSearch::-webkit-search-cancel-button { -webkit-appearance: none; }
+  #buildingResults { position: absolute; top: calc(100% + 6px); left: 0; right: 0; margin: 0; padding: 4px; list-style: none;
+    max-height: 50vh; overflow-y: auto; }
+  #buildingResults.hidden { display: none; }
+  #buildingResults li { padding: 8px 10px; font-size: calc(12px * var(--ts)); cursor: pointer; border-radius: 4px; }
+  #buildingResults li small { display: block; opacity: .65; font-size: calc(10px * var(--ts)); margin-top: 2px; }
+  #buildingResults li[aria-selected="true"], #buildingResults li:hover { background: var(--gold); color: var(--ink); }
+  #buildingResults li.none { cursor: default; opacity: .75; background: none; color: inherit; }
+  @media (max-width: 900px) {
+    #buildingFind { top: auto; left: 12px; right: 76px; transform: none; width: auto; min-width: 0;
+      bottom: calc(max(18px, env(safe-area-inset-bottom)) + 66px); }
+    #buildingResults { top: auto; bottom: calc(100% + 6px); max-height: 40vh; }
+  }
 </style>
 </head>
 <body>
@@ -628,6 +650,8 @@
 <div id="checkLabels"></div>
 <div id="help" class="panel hidden"></div>
 <div id="mapTitle" class="hidden"><span id="mapActions"><button id="mapCheck" type="button">Check here <kbd>Space</kbd></button><button id="mapBack" class="secondary" type="button" aria-keyshortcuts="M">3D view</button></span></div>
+<div id="buildingFind" role="search"><input id="buildingSearch" type="search" placeholder="Find a building" autocomplete="off" spellcheck="false"
+  aria-label="Find a building" aria-controls="buildingResults" aria-autocomplete="list"><ul id="buildingResults" class="panel hidden" role="listbox"></ul></div>
 <div id="mapCtl" role="group" aria-label="Map controls"><button id="mapZoomIn" class="secondary" type="button" aria-label="Zoom in">+</button><button id="mapZoomOut" class="secondary" type="button" aria-label="Zoom out">−</button><button id="mapMe" class="secondary" type="button" aria-label="Centre on you" title="Centre on you"><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path fill="currentColor" d="M7 0h2v3h2v1h1v1h1v2h3v2h-3v2h-1v1h-1v1H9v3H7v-3H5v-1H4v-1H3V9H0V7h3V5h1V4h1V3h2zM6 5v1H5v4h1v1h4v-1h1V6h-1V5zm1 2h2v2H7z"/></svg></button></div>
 <div id="previewPin" class="hidden"><i></i><span></span></div>
 <button id="pinTag" class="hidden" type="button"></button>
@@ -3001,7 +3025,13 @@ function buildingLayer() {
       this.scene = new THREE.Scene();
       const ground = buildGround(), meshes = buildMeshes();
       // Everything solid casts a shadow from the sun.
-      for (const group of [ground, meshes]) group.traverse(o => { if (o.isMesh && !o.userData.flat) o.castShadow = true; });
+      // Everything that stands up casts a shadow. Lawns and paths lie flat on the ground: casting, they shadowed the
+      // shadow sheet just above them (with a phone's coarser shadow map that showed as navy patches).
+      for (const group of [ground, meshes]) group.traverse(o => {
+        if (!o.isMesh || o.userData.flat) return;
+        o.geometry.computeBoundingBox();
+        o.castShadow = !o.isInstancedMesh && o.geometry.boundingBox.max.z < 0.6 ? false : true;
+      });
       this.scene.add(ground, meshes);
       // The buildings again, depth only: after the scene is drawn, only these may hide the mascot (not trees or lamps).
       const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
@@ -6678,6 +6708,64 @@ $('viewDailyResult').addEventListener('click', () => {
 });
 $('mapBtn').addEventListener('click', () => toggleMapView(true));
 $('mapBack').addEventListener('click', () => toggleMapView(false));
+// ---------- map view: find a building by name (only buildings already labelled on the map) ----------
+const plainName = text => String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+let buildingPick = 0;
+function buildingMatches(query) {
+  const q = plainName(query).trim();
+  if (!q) return [];
+  return labelled.map(b => {
+    const name = plainName(labelOf(b)), at = name.indexOf(q);
+    const rank = name.startsWith(q) ? 0 : at > 0 && /[\s(-]/.test(name[at - 1]) ? 1 : at >= 0 ? 2 : -1;
+    return { b, rank };
+  }).filter(m => m.rank >= 0).sort((x, y) => x.rank - y.rank || labelOf(x.b).length - labelOf(y.b).length).slice(0, 7).map(m => m.b);
+}
+function showBuildingResults() {
+  const list = $('buildingResults'), query = $('buildingSearch').value, found = buildingMatches(query);
+  list.replaceChildren(...found.map((b, i) => {
+    const li = document.createElement('li');
+    li.setAttribute('role', 'option'); li.setAttribute('aria-selected', String(i === buildingPick));
+    li.textContent = labelOf(b);
+    if (b.category) li.append(Object.assign(document.createElement('small'), { textContent: b.category }));
+    li.addEventListener('pointerdown', e => { e.preventDefault(); goToBuilding(b); });
+    return li;
+  }));
+  if (query.trim() && !found.length) list.append(Object.assign(document.createElement('li'), { className: 'none', textContent: 'No building by that name' }));
+  list.classList.toggle('hidden', !query.trim());
+}
+/** Flies the map to the building, flashes it, and drops the pin on open ground beside it (tap the pin to walk). */
+function goToBuilding(b) {
+  $('buildingSearch').value = ''; $('buildingResults').classList.add('hidden'); $('buildingSearch').blur();
+  const top = roofPoint(b) || b.center;
+  easeTo({ center: top, zoom: Math.max(map.getZoom(), 17.6), duration: 700 });
+  pulse(top, '#ffd23f', 4, 30, 900, 5);
+  tintBuilding(b.id, '#ffd23f'); map.triggerRepaint();
+  setTimeout(() => { refreshHighlights(); map.triggerRepaint(); }, 900);
+  if (game.phase !== 'walk' || game.travelling) return;
+  // The first open ground from the building towards you (your side of it); failing that, the nearest anywhere.
+  let spot = null;
+  const d = distOf(top, game.pos), back = bearingOf(top, game.pos);
+  for (let m = 1.5; m < Math.min(d, 120) && !spot; m += 1.5) { const q = offsetPt(top, back, m); if (isOpen(q)) spot = q; }
+  spot = spot || nearbyOpen(top, 90);
+  if (spot && distOf(spot, game.pos) >= 3 && distOf(spot, game.pos) <= 1500) {
+    game.preview = spot;
+    drawPin(calm() ? 0 : 7);
+    dropPin();
+    sound('pin-drop');
+  }
+}
+$('buildingSearch').addEventListener('input', () => { buildingPick = 0; showBuildingResults(); });
+$('buildingSearch').addEventListener('focus', showBuildingResults);
+$('buildingSearch').addEventListener('blur', () => setTimeout(() => $('buildingResults').classList.add('hidden'), 150));
+$('buildingSearch').addEventListener('keydown', e => {
+  const found = buildingMatches($('buildingSearch').value);
+  if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
+    buildingPick = (buildingPick + (e.code === 'ArrowDown' ? 1 : -1) + found.length) % Math.max(1, found.length);
+    showBuildingResults(); e.preventDefault();
+  } else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && found.length) { goToBuilding(found[buildingPick]); e.preventDefault(); }
+  else if (e.code === 'Escape') { $('buildingSearch').value = ''; showBuildingResults(); $('buildingSearch').blur(); e.preventDefault(); }
+  e.stopPropagation();   // typing here is never a game key (M, Space, WASD)
+});
 $('mapCheck').addEventListener('click', () => doCheck());
 $('mapZoomIn').addEventListener('click', () => map.zoomIn({ duration: 250 }));
 $('mapZoomOut').addEventListener('click', () => map.zoomOut({ duration: 250 }));
