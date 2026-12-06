@@ -2236,9 +2236,33 @@ function buildTrees(trees) {
   }));
   const TRUNK = [[0.7, 3.2, 0.7, 1.6, 0x5a4636]];
   const CROWN = [[4.2, 3.2, 4.2, 4.4, null, 0.82], [2.8, 1.8, 2.8, 6.6, null, 1]];
-  const BARE = [[0.7, 3.2, 0.7, 1.6, 0x5a4636], [0.45, 2.6, 0.45, 4.4, 0x5a4636], [2.6, 0.3, 0.3, 4.6, 0x4e3d30],
-    [0.3, 0.3, 2.2, 5.3, 0x4e3d30], [1.8, 0.28, 0.28, 6.0, 0x4e3d30], [0.28, 0.28, 1.5, 6.5, 0x4e3d30],
-    [1.1, 0.5, 1.1, 7.0, 0x5b4a3c]];
+  // A leafless tree: the trunk forks into three limbs leaning out and up, each splitting into two twigs.
+  const BARE_GEOMETRY = (() => {
+    const segments = [], up = new THREE.Vector3(0, 0, 1);
+    const branch = (from, dir, length, thick, colour) => {
+      const box = new THREE.BoxGeometry(thick, thick, length).toNonIndexed();
+      box.translate(0, 0, length / 2);
+      box.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, dir.clone().normalize()));
+      box.translate(from.x, from.y, from.z);
+      const c = new THREE.Color(colour), n = box.attributes.normal.array, colors = [];
+      for (let i = 0; i < n.length; i += 3) { const light = n[i + 2] > 0.5 ? 1.1 : n[i] > 0.3 || n[i + 1] < -0.3 ? 0.72 : 0.9;
+        colors.push(c.r * light, c.g * light, c.b * light); }
+      box.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      segments.push(box);
+      return from.clone().add(dir.clone().normalize().multiplyScalar(length));
+    };
+    const fork = branch(new THREE.Vector3(0, 0, 0), up, 3.4, 0.7, 0x5a4636);
+    for (let k = 0; k < 3; k++) {
+      const a = k * 2.1 + 0.3, lean = new THREE.Vector3(Math.cos(a) * 0.75, Math.sin(a) * 0.75, 1);
+      const end = branch(fork, lean, 2.6, 0.42, 0x54412f);
+      for (const turn of [-0.7, 0.7]) {
+        const t = a + turn, out = new THREE.Vector3(Math.cos(t) * 0.9, Math.sin(t) * 0.9, 1.1);
+        branch(end, out, 1.5, 0.24, 0x4e3d30);
+      }
+    }
+    branch(fork, up, 2.4, 0.35, 0x54412f);   // a leader up the middle
+    return mergeGeometries(segments);
+  })();
   const leafFor = (r, r2) => {
     if (SEASON.name === 'spring') return r2 < 0.1 ? (r < 0.5 ? '#e9a7c6' : '#f3e7ec') : '#6c9d46';
     if (SEASON.name === 'autumn') return ['#c4552a', '#d98a2b', '#e4b53c', '#a8372c', '#b9a23f', '#5d7c3a'][Math.floor(r2 * 6)];
@@ -2262,7 +2286,11 @@ function buildTrees(trees) {
   };
   const leafy = placed.filter(p => p.leaf), bare = placed.filter(p => !p.leaf), out = [];
   if (leafy.length) out.push(instanced(TRUNK, leafy, variety), instanced(CROWN, leafy, p => colour.set(p.leaf).multiply(variety(p))));
-  if (bare.length) out.push(instanced(BARE, bare, variety));
+  if (bare.length) {
+    const mesh = new THREE.InstancedMesh(BARE_GEOMETRY, withLook(new THREE.MeshBasicMaterial({ vertexColors: true })), bare.length);
+    bare.forEach((p, i) => { mesh.setMatrixAt(i, p.matrix); mesh.setColorAt(i, variety(p)); });
+    out.push(mesh);
+  }
   return out;
 }
 
@@ -2803,7 +2831,14 @@ function initMap() {
     get() { return Math.max(rawFar || 0, 3000 * (this._pixelPerMeter || 0)); },
     set(v) { rawFar = v; } });
   map.on('styleimagemissing', e => {
-    if (GROUND_PATTERNS[e.id]) map.addImage(e.id, seasonalPixels(GROUND_PATTERNS[e.id]()), { pixelRatio: 1 });
+    if (GROUND_PATTERNS[e.id] && !map.hasImage(e.id)) map.addImage(e.id, seasonalPixels(GROUND_PATTERNS[e.id]()), { pixelRatio: 1 });
+  });
+  // Every ground pattern up front: MapLibre never asks for a background layer's pattern (lawn, meadow), so the
+  // ground nobody mapped stayed flat colour.
+  map.once('style.load', () => {
+    for (const id of Object.keys(GROUND_PATTERNS)) {
+      if (!map.hasImage(id)) map.addImage(id, seasonalPixels(GROUND_PATTERNS[id]()), { pixelRatio: 1 });
+    }
   });
   return new Promise(resolve => map.on('load', resolve));
 }
