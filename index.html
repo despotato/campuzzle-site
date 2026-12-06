@@ -1669,11 +1669,36 @@ function updateStudents(seconds) {
   for (const mesh of students.meshes) mesh.instanceMatrix.needsUpdate = true;
 }
 
-/** Java app only for now: the paths other rounds took on this campus (docs/SHARED_PATHS.md plans a shared store). */
+/**
+ * Shared foot trails on the website (supabase/foot_trails.sql, docs/SHARED_PATHS.md): anonymous paths other players
+ * walked, which the walking students follow. The key is Supabase's public one; the database's rules and checks are
+ * what protect it. The Java app keeps its own trails (/api/traffic).
+ */
+const SHARED_TRAILS = { url: 'https://bmkukztftngnhnyehcuf.supabase.co/rest/v1/foot_trails',
+  key: 'sb_publishable_yKVj5mEOe0BgIdaj3Fq7eA_KuwVWxu4' };
+const TRAIL_SPACING = 8, TRAIL_POINTS = 400;   // metres between kept points, most points (FootTrail.of, the SQL check)
 async function loadTraffic() {
-  if (STATIC) return;
-  const r = await api('traffic', { campus: pack.id }).catch(() => null);
-  if (r?.status === 200) setStudents(r.body.trails);
+  if (!STATIC) {
+    const r = await api('traffic', { campus: pack.id }).catch(() => null);
+    if (r?.status === 200) setStudents(r.body.trails);
+    return;
+  }
+  const b = pack.bounds, onCampus = p => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)
+    && p[0] >= b.west && p[0] <= b.east && p[1] >= b.south && p[1] <= b.north;
+  const rows = await fetch(`${SHARED_TRAILS.url}?campus_id=eq.${encodeURIComponent(pack.id)}&select=points&order=recorded_at.desc&limit=80`,
+    { headers: { apikey: SHARED_TRAILS.key } }).then(r => r.ok ? r.json() : []).catch(() => []);
+  setStudents((Array.isArray(rows) ? rows : []).map(r => r?.points).filter(t => Array.isArray(t) && t.length >= 2 && t.every(onCampus)));
+}
+/** Adds this round's walk to the shared trails: thinned to a point every 8 m, nothing else about the round. */
+function shareTrail(route) {
+  if (!STATIC || !Array.isArray(route) || route.length < 2) return;
+  const kept = [];
+  for (const p of route) if (!kept.length || distOf(kept.at(-1), p) >= TRAIL_SPACING) kept.push(p);
+  if (kept.at(-1) !== route.at(-1)) kept.push(route.at(-1));
+  const points = kept.slice(-TRAIL_POINTS).map(([lon, lat]) => [Math.round(lon * 1e6) / 1e6, Math.round(lat * 1e6) / 1e6]);
+  if (points.length < 2) return;
+  fetch(SHARED_TRAILS.url, { method: 'POST', headers: { apikey: SHARED_TRAILS.key, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    body: JSON.stringify({ campus_id: pack.id, points }) }).catch(() => {});   // best effort: a failure never affects the round
 }
 
 /** A wide sheet just above the flat map that hazes the distant ground into the horizon, like the buildings. */
@@ -3219,7 +3244,7 @@ async function onBuildingClick(e) {
 // ---------- reveal, results, replay ----------
 async function finish(result, saveError) {
   game.phase = 'done'; game.result = result;
-  if (STATIC && !practice.on) localSaves.add(result);   // the Java app saves its own rounds
+  if (STATIC && !practice.on) { localSaves.add(result); shareTrail(result.route); }   // the Java app saves its own rounds
   setTimeout(loadTraffic, 1500);   // your own walk joins the crowd
   if (game.mode === 'daily') {
     const date = game.date || campusDate();
