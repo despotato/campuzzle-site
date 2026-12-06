@@ -5738,7 +5738,7 @@ function restoreDailyRun(run) {
   game.cluePhotoView = run.cluePhoto ?? clueView(run.clueBuilding ?? null); game.clueText = run.clueText ?? null;
   findClue(game.cluePhotoView).then(photo => { if (game.phase !== 'done') showClue(photo, false); });
   pack.guessLimit = 3;
-  hide('title');
+  leaveTitle();   // the same glide and dive as a new round
   // Start from a clean slate so restoring can never draw a check twice.
   $('checks').innerHTML = '';
   markerFeatures.length = 0; ringFeatures.length = 0; checkDots.length = 0; checkList.length = 0;
@@ -5757,12 +5757,12 @@ function restoreDailyRun(run) {
   if (run.phase === 'walk') {
     for (const id of ['hud', 'log', 'compass', 'mapBtn', 'checkBtn', 'controlsBtn']) show(id);
     drawAvatar();
-    map.jumpTo({ center: game.pos, zoom: LOOK_ZOOM, pitch: 55, bearing: game.camBearing });
+    flyTo({ center: game.pos, zoom: LOOK_ZOOM, pitch: 55, bearing: game.camBearing, duration: 2600 });
     lookAroundMode();
   } else {
     map.getSource('zone').setData(fc([{ type: 'Feature', properties: {},
       geometry: { type: 'Polygon', coordinates: [circle(game.zone.centre, game.zone.radius, 64)] } }]));
-    map.jumpTo({ center: game.zone.centre, zoom: 17.5, pitch: 55, bearing: game.camBearing });
+    flyTo({ center: game.zone.centre, zoom: 17.5, pitch: 55, bearing: game.camBearing, duration: 2600 });
     refreshHighlights();
     lookAroundMode();
     if (run.phase === 'guess') {
