@@ -740,8 +740,13 @@ function buildGrid(bounds, buildingList) {
   grid.rows = Math.ceil((bounds.north - bounds.south) * M_LAT / CELL);
   grid.blocked = new Uint8Array(grid.cols * grid.rows);
   grid.height = new Float32Array(grid.cols * grid.rows);
+  // Solid from base to height in each cell, for the camera (skybridges included: the camera can pass under them).
+  grid.base = new Float32Array(grid.cols * grid.rows).fill(Infinity);
+  grid.top = 0;
   for (const b of buildingList) {
-    if (b.flat || b.minHeight >= RAISED) continue;   // skybridges and overhangs are walked under (CampusPackLoader)
+    if (b.flat) continue;
+    const raised = b.minHeight >= RAISED;   // skybridges and overhangs are walked under (CampusPackLoader)
+    grid.top = Math.max(grid.top, b.height);
     for (const polygon of b.outline) {
       const outer = polygon[0];
       let minLon = Infinity, maxLon = -Infinity, minLat = Infinity, maxLat = -Infinity;
@@ -751,8 +756,10 @@ function buildGrid(bounds, buildingList) {
       for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
         const centre = [grid.west + (c + 0.5) * CELL / M_LON, grid.south + (r + 0.5) * CELL / M_LAT];
         if (inRing(outer, centre) && !polygon.slice(1).some(hole => inRing(hole, centre))) {
-          grid.blocked[r * grid.cols + c] = 1;
-          grid.height[r * grid.cols + c] = Math.max(grid.height[r * grid.cols + c], b.height);
+          const i = r * grid.cols + c;
+          if (!raised) grid.blocked[i] = 1;
+          grid.height[i] = Math.max(grid.height[i], b.height);
+          grid.base[i] = Math.min(grid.base[i], raised ? b.minHeight : 0);
         }
       }
     }
@@ -786,29 +793,60 @@ function isOpen(p) {
   const c = colOf(p[0]), r = rowOf(p[1]);
   return c >= 0 && r >= 0 && c < grid.cols && r < grid.rows && !grid.blocked[r * grid.cols + c];
 }
-/** Height of the building at a point (0 on open ground). */
-function heightAt(p) {
-  const c = colOf(p[0]), r = rowOf(p[1]);
-  return c >= 0 && r >= 0 && c < grid.cols && r < grid.rows ? grid.height[r * grid.cols + c] : 0;
-}
 
+// ---------- camera collision (like Roblox's) ----------
 /**
- * Camera collision: would a building block the line from a camera at this pitch to the avatar's head?
- * MapLibre places the camera 1.5 screen-heights from the centre (its default field of view).
+ * The camera keeps the distance you chose (the zoom) unless a building stands between it and the point it orbits;
+ * then it slides in along that line to just outside the wall, and back out to your distance once the way is clear.
+ * The zoom you chose is `want`; `set` is the zoom this last gave the map, so any other zoom change is the player's.
  */
-function occluded(target, centre, bearing, pitch, zoom) {
-  const ppm = 512 * Math.pow(2, zoom) / (40075016.686 * Math.cos(centre[1] * Math.PI / 180));
-  const distance = 1.5 * map.getCanvas().clientHeight / ppm;
-  const rad = pitch * Math.PI / 180;
-  const camera = offsetPt(centre, bearing + 180, distance * Math.sin(rad)), altitude = distance * Math.cos(rad);
-  const chest = 3, ground = distOf(target, camera);
-  for (let i = 1; i <= 60; i++) {
-    const t = i / 60;   // from the avatar (0) towards the camera (1)
-    if (ground * t < 3) continue;   // a wall right beside you only hides a sliver
-    const p = [target[0] + (camera[0] - target[0]) * t, target[1] + (camera[1] - target[1]) * t];
-    if (heightAt(p) > chest + (altitude - chest) * t) return true;
+const CAMERA_GAP = 1.5;              // metres kept between the camera and a wall
+const PLAYER_MAX_ZOOM = 22;          // as close as you can zoom yourself; collision may go closer (MAP_MAX_ZOOM)
+const MAP_MAX_ZOOM = 24;             // about 4 m from the centre at street-level pitch
+const cameraGuard = { want: null, set: null };
+const metresPerCssPixel = (zoom, lat) => 40075016.686 * Math.cos(lat * Math.PI / 180) / (512 * 2 ** zoom);
+/** Is the grid solid at x, y metres from its south-west corner and z metres up? */
+function solidAt(x, y, z) {
+  const c = Math.floor(x / CELL), r = Math.floor(y / CELL);
+  if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) return false;
+  const i = r * grid.cols + c;
+  return z >= grid.base[i] && z < grid.height[i];
+}
+/**
+ * How far the camera can be from the centre, along its line of sight, before a building is in the way (at most
+ * `distance`). If the centre is inside a building (looking at a roof), the ray first leaves that building.
+ */
+function clearDistance(centre, bearing, pitch, distance) {
+  const tilt = pitch * Math.PI / 180, back = (bearing + 180) * Math.PI / 180;
+  const dx = Math.sin(back) * Math.sin(tilt), dy = Math.cos(back) * Math.sin(tilt), dz = Math.cos(tilt);
+  const reach = Math.min(distance, dz > 1e-3 ? (grid.top + CAMERA_GAP) / dz : distance);   // above the roofs: clear
+  const x0 = (centre[0] - grid.west) * M_LON, y0 = (centre[1] - grid.south) * M_LAT;
+  let leaving = true;
+  for (let s = 0; s <= reach; s += 0.4) {
+    const solid = solidAt(x0 + dx * s, y0 + dy * s, dz * s);
+    if (leaving) { leaving = solid; continue; }
+    if (solid) return Math.max(0.5, s - CAMERA_GAP);
   }
-  return false;
+  return distance;
+}
+/** Runs on every camera move, before the frame is drawn, so the camera is never seen inside a wall. */
+function keepCameraClear() {
+  const tr = map.transform, zoom = tr.zoom;
+  if (!grid.base || !LOOK_PHASES.has(game.phase) || game.mapView) {
+    if (cameraGuard.set !== null && zoom > PLAYER_MAX_ZOOM) tr.zoom = PLAYER_MAX_ZOOM;   // leaving: back in range
+    cameraGuard.set = null;
+    if (grid.base) setAvatarFade(Infinity);
+    return;
+  }
+  if (cameraGuard.set === null || Math.abs(zoom - cameraGuard.set) > 1e-6) cameraGuard.want = Math.min(zoom, PLAYER_MAX_ZOOM);
+  const want = cameraGuard.want, centre = tr.center;
+  const pixels = tr.cameraToCenterDistance || 1.5 * map.getCanvas().clientHeight;
+  const distance = pixels * metresPerCssPixel(want, centre.lat);
+  const clear = clearDistance([centre.lng, centre.lat], tr.bearing, tr.pitch, distance);
+  const need = Math.min(MAP_MAX_ZOOM, want + Math.log2(distance / clear));
+  if (Math.abs(need - zoom) > 1e-6) tr.zoom = need;
+  cameraGuard.set = tr.zoom;
+  setAvatarFade(pixels * metresPerCssPixel(tr.zoom, centre.lat));
 }
 
 /** The avatar's body (a little wider than the server's check) must stay clear, so the server never refuses a move. */
@@ -1785,25 +1823,47 @@ function lampHalos(points, z, radius, strength) {
   return halos;
 }
 /**
- * Where you are, at any zoom: the mascot drawn over everything with a border of a fixed pixel width (gold inside,
- * navy outside), like the replay's marker. Rebuilt with the mascot (drawAvatar); hidden on the map, which has its dot.
+ * Where you are, at any zoom: the mascot with a border of a fixed pixel width (gold inside, navy outside), like the
+ * replay's marker. Buildings in front hide it, except looking nearly straight down (AVATAR_XRAY_PITCH), when it shows
+ * through roofs. Rebuilt with the mascot (drawAvatar); hidden on the map, which has its dot.
  */
+const AVATAR_XRAY_PITCH = 25;
+/**
+ * Like Roblox, the mascot turns see-through as the camera comes close (a wall behind you pulls it in), so he never
+ * fills the screen: fully solid from AVATAR_FADE_FAR metres, down to AVATAR_FADE_MIN at AVATAR_FADE_NEAR.
+ */
+const AVATAR_FADE = { value: 1 }, OUTLINE_FADE = { value: 1 };   // the border fades faster, so it never tints the view
+const AVATAR_FADE_NEAR = 5, AVATAR_FADE_FAR = 16, AVATAR_FADE_MIN = 0.15;
+function setAvatarFade(cameraMetres) {
+  const t = Math.min(1, Math.max(0, (cameraMetres - AVATAR_FADE_NEAR) / (AVATAR_FADE_FAR - AVATAR_FADE_NEAR)));
+  const fade = Math.round((AVATAR_FADE_MIN + (1 - AVATAR_FADE_MIN) * t) * 20) / 20;
+  if (fade === AVATAR_FADE.value) return;
+  AVATAR_FADE.value = fade;
+  OUTLINE_FADE.value = fade ** 3;
+  if (avatarOnTop) { avatarOnTop.opacity = fade; avatarOnTop.transparent = fade < 1; avatarOnTop.needsUpdate = true; }
+  if (map.getLayer('avatar')) map.setPaintProperty('avatar', 'fill-extrusion-opacity', fade);
+}
 const VIEW_WIDTH = { value: 800 };
 const OUTLINE_PASSES = [[2.2, '#1b1f3a', 10], [1.1, '#ffd23f', 11]];   // [width in drawing-buffer pixels, colour, order]
 function outlineMaterial(width, colour) {
   return new THREE.ShaderMaterial({
-    uniforms: { viewW: VIEW_WIDTH, viewH: VIEW_HEIGHT, width: { value: width }, colour: { value: new THREE.Color(colour) } },
-    vertexShader: `attribute vec3 centre; uniform float viewW, viewH, width;
+    uniforms: { viewW: VIEW_WIDTH, viewH: VIEW_HEIGHT, width: { value: width }, colour: { value: new THREE.Color(colour) },
+      eye: PARALLAX_EYE, fade: OUTLINE_FADE },
+    // Depth-tested (buildings in front hide it), but drawn as if 0.8 m nearer along the line to the camera (the same
+    // spot on screen), so the ground at the mascot's feet doesn't swallow the bottom of the border.
+    vertexShader: `attribute vec3 centre; uniform float viewW, viewH, width; uniform vec3 eye;
       void main() {
         mat4 m = projectionMatrix * modelViewMatrix;
-        vec4 c = m * vec4(position, 1.0), o = m * vec4(centre, 1.0);
+        vec3 toEye = eye - position;
+        vec3 nearer = position + (length(toEye) > 1.0 ? normalize(toEye) * 0.8 : vec3(0.0));
+        vec4 c = m * vec4(nearer, 1.0), o = m * vec4(centre, 1.0);
         vec2 away = c.xy / c.w - o.xy / o.w;   // out from the part's centre on screen: corners move diagonally, no gaps
         vec2 dir = length(away) > 1e-6 ? normalize(away * vec2(viewW, viewH)) : vec2(0.0);
         c.xy += dir / vec2(viewW, viewH) * 2.0 * width * c.w;
         gl_Position = c;
       }`,
-    fragmentShader: `uniform vec3 colour; void main() { gl_FragColor = vec4(colour, 1.0); }`,
-    depthTest: false, depthWrite: false,
+    fragmentShader: `uniform vec3 colour; uniform float fade; void main() { gl_FragColor = vec4(colour, fade); }`,
+    transparent: true, depthTest: false, depthWrite: false,
   });
 }
 let outlineMaterials = null, avatarOnTop = null;   // made on first use, once three.js is ready
@@ -1885,6 +1945,10 @@ function buildingLayer() {
       // Everything solid casts a shadow from the sun.
       for (const group of [ground, meshes]) group.traverse(o => { if (o.isMesh && !o.userData.flat) o.castShadow = true; });
       this.scene.add(ground, meshes);
+      // The buildings again, depth only: after the scene is drawn, only these may hide the mascot (not trees or lamps).
+      const depthOnly = new THREE.MeshBasicMaterial({ colorWrite: false, side: THREE.DoubleSide });
+      this.occluders = new THREE.Scene();
+      meshes.traverse(o => { if (o.isMesh) this.occluders.add(new THREE.Mesh(o.geometry, depthOnly)); });
       // Shadows land on an invisible ground sheet (it only darkens where shadowed) and on rooftops.
       const b = pack.bounds, [x0, y0] = toLocal([b.west, b.south]), [x1, y1] = toLocal([b.east, b.north]);
       const sheet = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0 + 600, y1 - y0 + 600),
@@ -1943,8 +2007,19 @@ function buildingLayer() {
       LOOK_UNIFORMS.lookEnd.value = ahead + 1500;
       const pitch = this.map.getPitch();
       LOOK_UNIFORMS.lookHazeMax.value = LOOK.hazeMax * Math.min(1, Math.max(0, (pitch - 30) / 30));
+      const hidden = pitch > AVATAR_XRAY_PITCH;   // buildings hide the mascot, except seen from nearly overhead
+      if (avatarOnTop && avatarOnTop.depthTest !== hidden) {
+        for (const material of [avatarOnTop, ...outlineMaterials]) material.depthTest = hidden;
+      }
       this.renderer.resetState();
+      const mascot = this.avatarOutline;
+      if (!hidden || !mascot || !mascot.visible) { this.renderer.render(this.scene, this.camera); return; }
+      mascot.visible = false;
       this.renderer.render(this.scene, this.camera);
+      mascot.visible = true;
+      this.renderer.clearDepth();   // trees and lamps out; the map's own layers after this one see only the buildings
+      this.renderer.render(this.occluders, this.camera);
+      this.renderer.render(mascot, this.camera);
     },
     /** Keep the sun's shadow box around what the camera sees: crisp up close, wide when zoomed out. */
     aimSun() {
@@ -2013,7 +2088,8 @@ function applyLookToMap() {
 
 function initMap() {
   map = new maplibregl.Map({
-    container: 'map', style: buildStyle(), pixelRatio: PIX, maxPitch: 78, center: [-79.3955, 43.6629], zoom: 15.6,
+    container: 'map', style: buildStyle(), pixelRatio: PIX, maxPitch: 78, maxZoom: MAP_MAX_ZOOM,
+    center: [-79.3955, 43.6629], zoom: 15.6,
     pitch: 60, bearing: -20, attributionControl: { compact: true }, fadeDuration: 0,
     canvasContextAttributes: { antialias: false, preserveDrawingBuffer: DEBUG },
   });
@@ -2028,6 +2104,8 @@ function initMap() {
   Object.defineProperty(transform, 'farZ', { configurable: true,
     get() { return Math.max(rawFar || 0, 3000 * (this._pixelPerMeter || 0)); },
     set(v) { rawFar = v; } });
+  map.on('move', keepCameraClear);   // fired after each camera change and before that frame is drawn
+  map.on('resize', () => { keepCameraClear(); map.triggerRepaint(); });   // a taller window moves the camera back
   map.on('styleimagemissing', e => { if (GROUND_PATTERNS[e.id]) map.addImage(e.id, GROUND_PATTERNS[e.id](), { pixelRatio: 1 }); });
   return new Promise(resolve => map.on('load', resolve));
 }
@@ -2746,7 +2824,8 @@ function drawAvatarOutline(parts) {
   if (!layer.avatarOutline) { layer.avatarOutline = new THREE.Group(); layer.avatarOutline.userData.flat = true; layer.scene.add(layer.avatarOutline); }
   const group = layer.avatarOutline;
   outlineMaterials ||= OUTLINE_PASSES.map(([w, c]) => outlineMaterial(w, c));
-  avatarOnTop ||= new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false });
+  avatarOnTop ||= new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, depthWrite: false,
+    transparent: AVATAR_FADE.value < 1, opacity: AVATAR_FADE.value });
   for (const old of [...group.children]) { old.geometry.dispose(); group.remove(old); }
   group.visible = !!game.pos && !game.mapView && !['title', 'loading', 'done'].includes(game.phase);
   if (!group.visible) return;
