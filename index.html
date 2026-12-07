@@ -667,6 +667,26 @@
       bottom: calc(max(18px, env(safe-area-inset-bottom)) + 66px); }
     #buildingResults { top: auto; bottom: calc(100% + 6px); max-height: 40vh; }
   }
+  /* Max text size: things in tight, fixed spaces (map labels, the compass, the stage strip, the pinned clue, small
+     print) grow only to 130%, so they stay readable without crowding the view or breaking their boxes. */
+  :root { --tsc: min(var(--ts), 1.3); }
+  #labels div { font-size: calc(10px * var(--tsc)); }
+  #checkLabels div, #pinTag, #previewPin span { font-size: calc(11px * var(--tsc)); }
+  .maplibregl-ctrl-attrib { font-size: calc(10px * min(var(--ts), 1.1)); }
+  #needle { font-size: calc(18px * min(var(--ts), 1.15)); }
+  #stages, #hud #stages { font-size: calc(9px * var(--tsc)); }
+  #clueCard.pinned .card { width: calc(250px * var(--tsc)); max-width: calc(100vw - 24px); }
+  #clueCard.pinned h2 { font-size: calc(11px * var(--tsc)); }
+  #clueCard.pinned #clueWords { font-size: calc(12px * var(--tsc)); }
+  #title .card { max-width: min(calc(460px * var(--tsc)), calc(100vw - 32px)); }
+  #clueThumb small { font-size: calc(10px * var(--tsc)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 640px), (pointer: coarse) { #clueThumb small { font-size: calc(8px * var(--tsc)); }
+    #clueThumb { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 30px + 36px * var(--ts)); } }
+  /* Free exploring: one bar at the top saying how to get back. */
+  #roamBar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; gap: 12px;
+    align-items: center; padding: 8px 12px; font-size: calc(11px * var(--tsc)); max-width: calc(100vw - 24px); box-sizing: border-box; }
+  #roamBar b { color: var(--gold); white-space: nowrap; }
+  #roamBar button { font-size: calc(11px * var(--tsc)); padding: 6px 10px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -683,6 +703,7 @@
 </div>
 <div id="log" class="panel hidden"><h3>Checks</h3><ol id="checks"></ol><p id="nochecks">None yet. Press <kbd>Space</kbd>.</p></div>
 <div id="compassTip" class="hidden" role="status"></div>
+<div id="roamBar" class="panel hidden"><b>Exploring</b><span id="roamHow"></span><button id="roamBack" class="secondary" type="button">Back <kbd>Esc</kbd></button></div>
 <div id="compass" class="hidden" title="North"><span id="needle">▲N</span><span id="compassHint" class="hidden"></span></div>
 <button id="mapBtn" class="hidden" title="Open the campus map">🗺 Map <kbd>M</kbd></button>
 <button id="checkBtn" class="hidden" type="button" aria-label="Check the temperature">Check</button>
@@ -735,7 +756,7 @@
     <div class="seg hidden" id="diffChips" role="radiogroup" aria-label="Difficulty"></div>
     <button id="startBtn">Play</button>
     <p id="modeNote"></p>
-    <div class="titleLinks"><button id="practiceBtn" class="link" type="button">Practice</button><button id="viewDailyResult" class="link hidden" type="button">Today's result</button></div>
+    <div class="titleLinks"><button id="practiceBtn" class="link" type="button">Practice</button><button id="roamBtn" class="link" type="button" title="Walk and look around the campus, no game">Explore freely</button><button id="viewDailyResult" class="link hidden" type="button">Today's result</button></div>
     <p id="loading">Loading campus…</p>
   </div>
 </section>
@@ -4837,7 +4858,7 @@ function loopAmbience() {
 function setSoundOn(on) {
   store.set('sound', on ? 'on' : 'off');
   for (const id of [...sounds.loops.keys()]) stopLoop(id, 0.1);
-  if (on && ['walk', 'zone', 'hint', 'guess'].includes(game.phase)) loopAmbience();   // only during a round
+  if (on && ['walk', 'zone', 'hint', 'guess', 'roam'].includes(game.phase)) loopAmbience();   // only during a round
   for (const b of document.querySelectorAll('.soundToggle')) b.textContent = on ? '🔊 Sound on' : '🔇 Sound off';
 }
 // Browsers only allow audio after a tap or key press; buttons click softly.
@@ -5030,7 +5051,7 @@ function updateWorldSound(traffic) {
     document.addEventListener('visibilitychange', () => { if (document.hidden) world.master.gain.setTargetAtTime(0, ctx.currentTime, 0.05); });
   }
   // Heard during a round and on its results, close enough in (it fades out as you zoom out to the whole campus).
-  const playing = soundOn() && game.pos && ['walk', 'zone', 'hint', 'guess', 'done'].includes(game.phase) && !document.hidden;
+  const playing = soundOn() && game.pos && ['walk', 'zone', 'hint', 'guess', 'done', 'roam'].includes(game.phase) && !document.hidden;
   const zoomIn = Math.min(1, Math.max(0, (map.getZoom() - 15.2) / 1.6));
   world.master.gain.setTargetAtTime(playing ? zoomIn : 0, ctx.currentTime, 0.3);
   if (!playing || !zoomIn) return;
@@ -5267,7 +5288,7 @@ function drawPin(lift = 0) {
 /** The pin's label floats above it ("Tap again to walk here"); on the flat map a diamond marks the spot too. */
 function placePreview() {
   const tag = $('pinTag'), flat = $('previewPin');
-  if (!game.preview || game.phase !== 'walk') { tag.classList.add('hidden'); flat.classList.add('hidden'); return; }
+  if (!game.preview || !canWalk()) { tag.classList.add('hidden'); flat.classList.add('hidden'); return; }
   const pin = pinOnScreen();
   tag.textContent = game.travelling ? 'Walking…' : TOUCH ? 'Tap again to walk here' : 'Click again to walk here';
   tag.classList.remove('hidden');
@@ -5285,8 +5306,8 @@ function placePreview() {
  * the mascot.
  */
 function onMapTap(e) {
-  if (game.phase !== 'walk' || game.travelling) return;
-  if (onPreviewPin(e.point)) { travelTo(game.preview); return; }
+  if (!canWalk() || game.travelling) return;
+  if (onPreviewPin(e.point)) { (game.phase === 'roam' ? roamTo : travelTo)(game.preview); return; }
   let to = [e.lngLat.lng, e.lngLat.lat];
   if (distOf(to, game.pos) > 1500) { toast('Tap the ground', 'cold', 'Tap somewhere on the ground to drop a pin.'); return; }
   if (!isOpen(to)) to = game.mapView ? nearbyOpen(to) : inFrontOf(to);
@@ -6770,6 +6791,8 @@ const LocalRules = (() => {
     /** Debug only: the hidden zone and target, to verify the daily matches the Java app. */
     debugInfo: () => DEBUG && round ? { zone: round.zone, target: round.target.name } : null,
     debugInZone: p => DEBUG && round ? playerInZone(round.zone, p) : null,   // the zone rule at a spot (tests)
+    /** The walk from one open spot to another (free exploring, where there is no round): its points, or null. */
+    route: (from, to) => shortestRoute(from, p => distOf(p, to) <= CELL, p => Math.max(0, distOf(p, to) - CELL), 400000, true)?.points ?? null,
     debugTravel: (from, to, anyAngle) => DEBUG ? shortestRoute(from, p => distOf(p, to) <= CELL, p => Math.max(0, distOf(p, to) - CELL), 400000, anyAngle) : null,
     debugRoute: () => DEBUG && round ? shortestRoute(round.pos, p => playerInZone(round.zone, p),
       p => zoneGap(round.zone, p))?.points || [] : [],
@@ -7532,6 +7555,54 @@ function openestHeading(p) {
 
 function resetRound() { location.reload(); }
 
+// ---------- free exploring: walk and look around the campus, no round, no clock, no checks ----------
+const canWalk = () => game.phase === 'walk' || game.phase === 'roam';
+function startRoam() {
+  if (game.phase !== 'title') return;
+  const centre = map.getCenter(), here = [centre.lng, centre.lat];
+  const start = isOpen(here) ? here : nearbyOpen(here, 250);
+  if (!start) { $('loading').textContent = 'Could not find open ground to start on.'; return; }
+  game.phase = 'roam';
+  leaveTitle();
+  game.orbiting = false;
+  game.pos = start; game.confirmedPos = start; game.lastPushed = start; game.trail = [start];
+  game.heading = openestHeading(start); game.camBearing = game.heading;
+  $('roamHow').textContent = TOUCH ? 'Tap the ground for a pin, tap it again to walk. Drag to look around.'
+    : 'Click the ground for a pin, click it again to walk. Right-drag or arrow keys to look around.';
+  show('roamBar'); show('compass');
+  drawAvatar();
+  flyTo({ center: start, zoom: LOOK_ZOOM, pitch: 55, bearing: game.heading, duration: 2400 }).then(() => {
+    if (game.phase === 'roam') lookAroundMode();
+  });
+  sound('round-start', { volume: 0.6 });
+  loopAmbience();
+}
+/** Walks to the pin along the shortest way on foot, worked out here (nothing is scored or sent anywhere). */
+async function roamTo(to) {
+  if (game.travelling || game.phase !== 'roam') return;
+  const points = LocalRules.route(game.pos, to);
+  if (!points) { toast("Can't get there", 'cold', 'There is no way there on foot.'); sound('blocked'); return; }
+  game.travelling = true;
+  try {
+    const from = game.pos, path = [from, ...points.slice(1), to];
+    game.preview = null; drawPin(); placePreview();
+    loopSound('walk');
+    await animateWalk(path, Math.max(700, Math.min(2200, distOf(from, to) * 6)));
+    stopLoop('walk');
+    game.pos = to; game.confirmedPos = to; game.lastPushed = to;
+    game.heading = bearingOf(path.at(-2), to) || game.heading;
+    game.camBearing = map.getBearing();
+    drawAvatar();
+    settleMascot();
+  } finally {
+    game.travelling = false;
+    placePreview();
+  }
+}
+const leaveRoam = () => location.reload();   // a fresh title screen, as after quitting a round
+$('roamBtn').addEventListener('click', startRoam);
+$('roamBack').addEventListener('click', leaveRoam);
+
 // ---------- loop ----------
 let last = performance.now(), studentsPainted = 0;
 const CAMERA_EASE = 0.12;   // seconds for keyboard camera moves to reach (or leave) full speed
@@ -7765,7 +7836,7 @@ function flashVignette(color) {
 const show = id => $(id).classList.remove('hidden');
 const hide = id => $(id).classList.add('hidden');
 // You don't walk: you look around where you are and travel with the map. Every in-round phase is a look-around phase.
-const LOOK_PHASES = new Set(['walk', 'zone', 'hint', 'guess', 'done']);
+const LOOK_PHASES = new Set(['walk', 'zone', 'hint', 'guess', 'done', 'roam']);
 /** Around the zone: drag orbits (no panning away), pinch/scroll zooms. */
 /**
  * Free camera: drag to move anywhere on campus, right-drag (or Ctrl-drag) to rotate and tilt, scroll or pinch to
@@ -7843,6 +7914,7 @@ addEventListener('keydown', e => {
     return;
   }
   if (e.code === 'Escape' && game.picking) { closeCanada(); return; }
+  if (e.code === 'Escape' && game.phase === 'roam') { e.preventDefault(); leaveRoam(); return; }
   if (e.code === 'Enter' && game.phase === 'title' && $('tutorial').classList.contains('hidden')) { play(); return; }
   if (game.phase === 'walk') {
     if (e.code === 'KeyM' && !e.repeat) { toggleMapView(); e.preventDefault(); return; }
@@ -7936,7 +8008,7 @@ function goToBuilding(b) {
   pulse(top, '#ffd23f', 4, 30, 900, 5);
   tintBuilding(b.id, '#ffd23f'); map.triggerRepaint();
   setTimeout(() => { refreshHighlights(); map.triggerRepaint(); }, 900);
-  if (game.phase !== 'walk' || game.travelling) return;
+  if (!canWalk() || game.travelling) return;
   // The first open ground from the building towards you (your side of it); failing that, the nearest anywhere.
   let spot = null;
   const d = distOf(top, game.pos), back = bearingOf(top, game.pos);
