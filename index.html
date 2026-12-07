@@ -603,6 +603,8 @@
   }
 
   /* ---------- how to play: one picture, one sentence per step ---------- */
+  #firstTime .card { max-width: 420px; text-align: center; padding: 22px 24px 20px; }
+  #firstTime .buttons { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 14px; }
   #tutorial .card { max-width: 380px; position: relative; text-align: center; padding: 22px 24px 20px; }
   #tutStep { display: flex; gap: 6px; justify-content: center; margin-bottom: 14px; }
   #tutStep i { width: 8px; height: 8px; border-radius: 50%; background: #fff8e744; }
@@ -738,6 +740,15 @@
   </div>
 </section>
 
+<section id="firstTime" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="firstTitle">
+  <div class="card panel">
+    <h2 id="firstTitle">First time?</h2>
+    <p class="lead">Try a guided round first: it walks you through finding the zone and naming the place, step by step, in about two minutes. It doesn't count towards your daily or your stats.</p>
+    <div class="buttons"><button id="firstGuided" type="button">Start the guided round</button>
+      <button id="firstSkip" class="secondary" type="button">I know how to play</button></div>
+  </div>
+</section>
+
 <section id="tutorial" class="screen hidden" role="dialog" aria-modal="true" aria-labelledby="tutTitle">
   <div class="card panel">
     <div id="tutStep" role="img"></div>
@@ -818,6 +829,8 @@
       </div><small class="setSub" id="liveLook"></small></div></div>
     <div class="setRow"><label class="label" for="textSize">Text size</label>
       <div class="setCtl inline"><input type="range" id="textSize" min="1" max="1.75" step="0.05" value="1"><small id="textSizeValue">100%</small></div></div>
+    <div class="setRow"><label class="label" for="camSens">Camera sensitivity</label>
+      <div class="setCtl inline"><input type="range" id="camSens" min="0.25" max="2" step="0.05" value="1"><small id="camSensValue">100%</small></div></div>
     <div class="setRow"><span class="label">Sound</span>
       <div class="setCtl"><button class="secondary soundToggle" data-sfx type="button">🔊 Sound on</button></div></div>
     <div class="setRow"><span class="label">Home</span>
@@ -3799,12 +3812,18 @@ function buildStyle() {
         filter: ['in', ['get', 'class'], ['literal', ['commercial', 'retail', 'industrial', 'railway', 'garages', 'bus_station']]],
         paint: { 'fill-pattern': 'paving' } },
       { id: 'water', type: 'fill', source: 'omt', 'source-layer': 'water', paint: { 'fill-pattern': 'water' } },
+      // Piers and docks: timber decks on the water (not sidewalks floating on it); ferry routes aren't drawn at all.
+      { id: 'pier-deck', type: 'fill', source: 'omt', 'source-layer': 'transportation', minzoom: 13,
+        filter: ['all', ['==', ['get', 'class'], 'pier'], ['==', ['geometry-type'], 'Polygon']], paint: { 'fill-color': '#9a7650' } },
+      { id: 'pier', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 13,
+        filter: ['all', ['==', ['get', 'class'], 'pier'], ['==', ['geometry-type'], 'LineString']],
+        paint: { 'line-color': '#9a7650', 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, 1.5, 19, 20] } },
       { id: 'sidewalk', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 14,
-        filter: ['!', ['in', ['get', 'class'], ['literal', ['path', 'track', 'rail', 'transit']]]],
+        filter: ['!', ['in', ['get', 'class'], ['literal', ['path', 'track', 'rail', 'transit', 'pier', 'ferry']]]],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': '#c9c5bb', 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, 4, 19, 48] } },
       { id: 'road', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 10,
-        filter: ['!', ['in', ['get', 'class'], ['literal', ['path', 'track']]]],
+        filter: ['!', ['in', ['get', 'class'], ['literal', ['path', 'track', 'pier', 'ferry']]]],
         paint: { 'line-color': '#55545a', 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, 2, 19, 26] } },
     ],
   };
@@ -5996,14 +6015,14 @@ async function replay() {
 // ---------- tutorial ----------
 // How to play: four steps, each one picture and one sentence ({tap} becomes Click or Tap, {checks} the real count).
 const TUTORIAL = [
-  ['Find the zone', `<div class="tA zone"><i class="you"></i><i class="ring">?</i></div>`,
-    'A zone is hidden around one place near you: a building, or sometimes a park or field. Find the zone, then guess it.'],
-  ['Walk', `<div class="tA walk"><b class="trail"></b><i class="ring"></i><i class="post"></i><i class="pin"></i><i class="you"></i></div>`,
-    '{tap} the ground to drop a pin. {tap} the pin again to walk there.'],
+  ['The goal', `<div class="tA zone"><i class="you"></i><i class="ring">?</i></div>`,
+    'A circle, the zone, is hidden around one place on campus: usually a building, sometimes a park or a field. Find the zone, then name the place.'],
+  ['Move around', `<div class="tA walk"><b class="trail"></b><i class="ring"></i><i class="post"></i><i class="pin"></i><i class="you"></i></div>`,
+    '{tap} the ground to drop a pin, then {tap} the pin to walk there. The shorter your walk to the zone, the more points.'],
   ['Check the heat', `<div class="tA heat"><span style="background:#6f8cff">Cold</span><span style="background:#ff9f1c">Warmer</span><span style="background:#ff4d2e">Hot</span></div>`,
-    'Check to feel the heat: warmer means closer to the zone. You get {checks} checks.'],
-  ['Guess the place', `<div class="tA cards"><span>?</span><span>?</span><span>?</span></div>`,
-    'In the zone, pick a hint card, then {tap} the building. Three guesses.'],
+    'Press Check to take the temperature where you stand: the hotter, the closer the zone. You have {checks} checks. A check inside the zone finds it.'],
+  ['Name the place', `<div class="tA cards"><span>?</span><span>?</span><span>?</span></div>`,
+    'In the zone, pick a hint card (harder hints score more), then {tap} the building or open space you think it is. You get three guesses.'],
 ];
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 let tutorialStep = 0;
@@ -6019,14 +6038,21 @@ function showTutorial(step) {
   $('tutArt').innerHTML = art;
   $('tutText').textContent = text.replaceAll('{tap}', TOUCH ? 'Tap' : 'Click').replace('{checks}', checks);
   $('tutBack').classList.toggle('hidden', tutorialStep === 0);
-  $('tutNext').textContent = tutorialStep === TUTORIAL.length - 1 ? 'Play' : 'Next';
+  const last = tutorialStep === TUTORIAL.length - 1, fresh = !store.get(PRACTICE_SEEN);
+  $('tutNext').textContent = last ? (fresh ? 'Try a guided round' : 'Play') : 'Next';
+  if (last && fresh) $('tutText').textContent += ' New here? The guided round walks you through it on a real campus.';
   hide('title'); show('tutorial');
   $('tutNext').focus();
 }
 function closeTutorial() { hide('tutorial'); show('title'); $('startBtn').focus(); }
 $('tutorialBtn').addEventListener('click', () => showTutorial(0));
 $('tutBack').addEventListener('click', () => showTutorial(tutorialStep - 1));
-$('tutNext').addEventListener('click', () => tutorialStep === TUTORIAL.length - 1 ? (closeTutorial(), play()) : showTutorial(tutorialStep + 1));
+$('tutNext').addEventListener('click', () => {
+  if (tutorialStep < TUTORIAL.length - 1) return showTutorial(tutorialStep + 1);
+  const fresh = !store.get(PRACTICE_SEEN);
+  closeTutorial();
+  if (fresh) startRound(true); else play();
+});
 $('tutClose').addEventListener('click', closeTutorial);
 
 // ---------- static mode: the game rules in the browser (mirrors the Java domain) ----------
@@ -6854,6 +6880,23 @@ setTextSize(store.get('textSize'));
 new ResizeObserver(() => document.documentElement.style.setProperty('--hud-bottom',
   `${Math.round($('hud').getBoundingClientRect().bottom)}px`)).observe($('hud'));
 $('textSize').addEventListener('input', e => store.set('textSize', setTextSize(e.target.value)));
+/**
+ * Camera sensitivity (Settings): how far the camera turns, tilts and zooms for a drag, a scroll or a held key. 100%
+ * is gentler than MapLibre's own rates (CAMERA_BASE of them), which spun the view too fast.
+ */
+const CAMERA_BASE = 0.55;
+let camSens = 1;
+const camRate = () => CAMERA_BASE * camSens;
+function setCamSens(value) {
+  camSens = Math.min(2, Math.max(0.25, Number(value) || 1));
+  $('camSens').value = camSens;
+  $('camSensValue').textContent = `${Math.round(camSens * 100)}%`;
+  $('camSens').setAttribute('aria-valuetext', `${Math.round(camSens * 100)} percent`);
+  if (map?.scrollZoom) { map.scrollZoom.setWheelZoomRate(camRate() / 450); map.scrollZoom.setZoomRate(camRate() / 100); }
+  return camSens;
+}
+setCamSens(store.get('camSens'));
+$('camSens').addEventListener('input', e => store.set('camSens', setCamSens(e.target.value)));
 let campusIndex = [], chosenMode = store.get('mode') || 'daily', difficultyOptions = [];
 /** The player's home university: what the game opens on (and the daily they play) unless they visit another. */
 const homeCampus = () => store.get('home') || store.get('campus');   // 'campus' = the older single setting
@@ -7288,8 +7331,13 @@ const PRACTICE_SEEN = 'guidedPractice';
 /** Start always plays the chosen round; the practice is offered beside it (gold ★ until it's been done), never forced. */
 function play() {
   if ($('startBtn').dataset.result) $('viewDailyResult').click();
+  // New players (never finished or skipped the guided round) are offered it before their first real round.
+  else if (!store.get(PRACTICE_SEEN)) { hide('title'); show('firstTime'); $('firstGuided').focus(); }
   else startRound();
 }
+$('firstGuided').addEventListener('click', () => { hide('firstTime'); show('title'); startRound(true); });
+$('firstSkip').addEventListener('click', () => { store.set(PRACTICE_SEEN, '1'); markPractice(); hide('firstTime'); show('title'); startRound(); });
+$('firstTime').addEventListener('click', e => { if (e.target.id === 'firstTime') { hide('firstTime'); show('title'); } });
 function coach(step, text, done = false) {
   if (text !== $('coachText').textContent) sound('coach-step');
   $('coachStep').textContent = `Practice · step ${step} of 7`;
@@ -7466,9 +7514,10 @@ function frame(now) {
     const { fwd, side, turn, tilt, lift } = v;
     if (fwd || side || turn || tilt || lift) {
       game.orbiting = false;
-      if (fwd || side) map.panBy([side * 520 * dt, -fwd * 520 * dt], { duration: 0 });
-      map.jumpTo({ bearing: map.getBearing() + turn * 70 * dt, pitch: Math.max(0, Math.min(85, map.getPitch() + tilt * 40 * dt)),
-        zoom: Math.max(15, Math.min(21.5, map.getZoom() - lift * 1.4 * dt)) });
+      const k = camRate() / CAMERA_BASE;   // keys keep their old feel at 100%, scaled by the setting
+      if (fwd || side) map.panBy([side * 520 * k * dt, -fwd * 520 * k * dt], { duration: 0 });
+      map.jumpTo({ bearing: map.getBearing() + turn * 70 * k * dt, pitch: Math.max(0, Math.min(85, map.getPitch() + tilt * 40 * k * dt)),
+        zoom: Math.max(15, Math.min(21.5, map.getZoom() - lift * 1.4 * k * dt)) });
     }
   }
   const bearing = map ? map.getBearing() : 0;
@@ -7546,12 +7595,12 @@ function openRadar(direction = game.radarDirection) {
   $('radarText').innerHTML = '';
   const strong = document.createElement('b'); strong.textContent = RADAR_WORDS[direction].toUpperCase();
   $('radarText').append('Your check picked up the zone somewhere to the ', strong,
-    '. That\'s a quarter of the compass from where you checked, not how far.');
+    '. The lit quarter is turned to match your view (the arrow is the way you\'re facing). It\'s measured from where you checked, and says nothing about how far.');
   $('radarScreen').setAttribute('aria-label', `Radar showing the ${direction} quarter lit`);
   show('radarCard'); $('radarClose').focus();
   const bearing = COMPASS[direction], start = performance.now();
   cancelAnimationFrame(radarFrame);
-  const tick = now => { drawRadar(bearing, calm() ? null : (now - start) / 1000); if (!$('radarCard').classList.contains('hidden') && !calm()) radarFrame = requestAnimationFrame(tick); };
+  const tick = now => { drawRadar(bearing, calm() ? null : (now - start) / 1000, map.getBearing()); if (!$('radarCard').classList.contains('hidden') && !calm()) radarFrame = requestAnimationFrame(tick); };
   radarFrame = requestAnimationFrame(tick);
 }
 function closeRadar() {
@@ -7576,15 +7625,19 @@ function pointAtCompass() {
 }
 $('radarClose').addEventListener('click', closeRadar);
 $('compass').addEventListener('click', () => openRadar());
-/** A pixel radar screen: rings, the lit quarter around `bearing`, and a sweep beam with a fading trail. */
-function drawRadar(bearing, seconds) {
+/**
+ * A pixel radar screen: rings, the lit quarter around `bearing`, and a sweep beam with a fading trail. It turns with
+ * the camera (`facing`, the map's bearing), so up on the radar is the way you're looking, like the compass: a
+ * north-up radar seen with the camera turned pointed the wrong way.
+ */
+function drawRadar(bearing, seconds, facing = 0) {
   const c = $('radarScreen'), g = c.getContext('2d'), w = c.width, mid = w / 2, r = mid - 8;
-  const rad = deg => (deg - 90) * Math.PI / 180;   // compass degrees to canvas angle
+  const rad = deg => (deg - facing - 90) * Math.PI / 180;   // compass degrees to canvas angle, view-up
   g.clearRect(0, 0, w, w);
   g.fillStyle = '#0b1a14'; g.beginPath(); g.arc(mid, mid, r + 6, 0, Math.PI * 2); g.fill();
   g.fillStyle = 'rgba(255,210,63,0.32)'; g.beginPath(); g.moveTo(mid, mid); g.arc(mid, mid, r, rad(bearing - 45), rad(bearing + 45)); g.closePath(); g.fill();
   if (seconds != null) {
-    const angle = (seconds * 120) % 360;
+    const angle = (seconds * 120) % 360 + facing;
     for (let i = 0; i < 24; i++) {   // the beam and its afterglow
       g.fillStyle = `rgba(76,240,140,${0.28 * (1 - i / 24)})`;
       g.beginPath(); g.moveTo(mid, mid); g.arc(mid, mid, r, rad(angle - i * 2 - 2), rad(angle - i * 2)); g.closePath(); g.fill();
@@ -7601,6 +7654,7 @@ function drawRadar(bearing, seconds) {
     g.fillText(l, mid + Math.cos(rad(a)) * (r - 14), mid + Math.sin(rad(a)) * (r - 14));
   }
   g.fillStyle = '#4cf0d4'; g.fillRect(mid - 3, mid - 3, 6, 6);   // you (where you checked)
+  g.fillStyle = 'rgba(76,240,212,0.9)'; g.beginPath(); g.moveTo(mid, mid - 13); g.lineTo(mid - 5, mid - 5); g.lineTo(mid + 5, mid - 5); g.closePath(); g.fill();   // the way you face
 }
 function setCompassHint(direction) {
   game.compassHint = direction ? COMPASS[direction] : null;
@@ -7665,11 +7719,14 @@ const LOOK_PHASES = new Set(['walk', 'zone', 'hint', 'guess', 'done']);
  */
 function lookAroundMode() {
   setInteractive(false);
-  for (const h of ['dragPan', 'dragRotate', 'scrollZoom', 'touchZoomRotate', 'touchPitch', 'doubleClickZoom']) map[h].enable();
+  for (const h of ['dragPan', 'scrollZoom', 'touchZoomRotate', 'touchPitch', 'doubleClickZoom']) map[h].enable();
+  game.freeLook = true;   // right-drag turning is ours (mouseLook), so the sensitivity setting applies
+  setCamSens(camSens);
   const b = pack.bounds, padLon = 0.004, padLat = 0.003;
   map.setMaxBounds([[b.west - padLon, b.south - padLat], [b.east + padLon, b.north + padLat]]);
 }
 function setInteractive(on) {
+  game.freeLook = false;
   for (const h of ['dragPan', 'dragRotate', 'scrollZoom', 'touchZoomRotate', 'doubleClickZoom', 'keyboard']) on ? map[h].enable() : map[h].disable();
 }
 // ---------- camera flights ----------
@@ -7763,6 +7820,22 @@ addEventListener('pointermove', e => {
   game.orbiting = false;
 });
 addEventListener('pointerup', () => { game.dragX = null; game.justDragged = game.dragged > 6; });
+// Right-drag (or Ctrl-drag) turns and tilts the free camera, at MapLibre's rates (0.8° and 0.5° a pixel) times the
+// sensitivity setting.
+const mouseLook = { at: null };
+addEventListener('contextmenu', e => { if (e.target.tagName === 'CANVAS' && game.freeLook) e.preventDefault(); });
+addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'mouse' || e.target.tagName !== 'CANVAS' || !game.freeLook || !(e.button === 2 || (e.button === 0 && e.ctrlKey))) return;
+  mouseLook.at = [e.clientX, e.clientY];
+  game.orbiting = false;
+});
+addEventListener('pointermove', e => {
+  if (!mouseLook.at) return;
+  const dx = e.clientX - mouseLook.at[0], dy = e.clientY - mouseLook.at[1], k = camRate();
+  mouseLook.at = [e.clientX, e.clientY];
+  map.jumpTo({ bearing: map.getBearing() + dx * 0.8 * k, pitch: Math.max(0, Math.min(85, map.getPitch() - dy * 0.5 * k)) });
+});
+addEventListener('pointerup', () => { if (mouseLook.at) { mouseLook.at = null; game.justDragged = true; } });
 $('startBtn').addEventListener('click', play);
 $('toGuess').addEventListener('click', startGuessing);
 $('replayBtn').addEventListener('click', replay);
