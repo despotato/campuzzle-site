@@ -674,7 +674,7 @@
 <div id="vignette"></div>
 
 <div id="hud" class="panel hidden" aria-live="polite">
-  <div id="stages"><b id="stage1" class="on">1. Find the zone</b>→<b id="stage2">2. Guess the building</b></div>
+  <div id="stages"><b id="stage1" class="on">1. Find the zone</b>→<b id="stage2">2. Guess the place</b></div>
   <div class="row"><span>Distance</span><b id="dist">0 m</b></div>
   <div class="row"><span>Time</span><b id="time">00:00</b></div>
   <div class="row"><span>Checks</span><span id="pips"></span></div>
@@ -843,13 +843,13 @@
 <section id="hintScreen" class="screen hidden">
   <div class="card panel">
     <h2>Zone found!</h2>
-    <p class="lead">Pick a hint, then guess one of the highlighted buildings. You won't see the hint until you choose; harder hints multiply your identification points.</p>
+    <p class="lead">Pick a hint, then guess one of the highlighted buildings or open spaces. You won't see the hint until you choose; harder hints multiply your identification points.</p>
     <div id="cards">
       <div class="hintcard" data-level="easy" tabindex="0" role="button"><div><div class="back">?</div><div class="lvl">Easy ×1</div><div class="who">What you can see</div></div></div>
       <div class="hintcard" data-level="normal" tabindex="0" role="button"><div><div class="back">?</div><div class="lvl">Normal ×1.5</div><div class="who">What students know</div></div></div>
       <div class="hintcard" data-level="hard" tabindex="0" role="button"><div><div class="back">?</div><div class="lvl">Hard ×2</div><div class="who">Campus history</div></div></div>
     </div>
-    <button id="toGuess" class="hidden">Find the building</button>
+    <button id="toGuess" class="hidden">Find it</button>
   </div>
 </section>
 
@@ -1015,6 +1015,13 @@ function segmentClear(a, b) {
 
 // ---------- state ----------
 let pack, map, buildings = new Map(), named = [], labelled = [], landmarkBuildings = [];
+/**
+ * Named parks, fields, quads, squares and gardens (pack.openSpaces, tools/apply_open_spaces.py): guessable places,
+ * height 0, kept out of pack.buildings so nothing counts them as buildings (zones, walls, clues). In `buildings` by
+ * ID so guesses and labels find them. Mirrors CampusMap.Building.isOpenSpace.
+ */
+let openSpaces = [], openLandmarks = [];
+const OPEN_CATEGORY = { park: 'Park', field: 'Field', quad: 'Quad', square: 'Square', garden: 'Garden' };
 /** What a building is called on the map: its name, else a pack label (another OSM name, a business inside). */
 const labelOf = b => b.partOf == null && (b.name || b.label);   // a building's other parts share its one label
 /** The building a footprint belongs to: one building mapped as several outlines (wings) is one building. */
@@ -2392,6 +2399,7 @@ function mergeGeometries(list) {
 
 /** Tints one building's walls and roof (null restores its normal colours). */
 function tintBuilding(id, hex) {
+  if (buildings.get(id)?.open) { map.setFeatureState({ source: 'open-spaces', id }, { color: hex || null }); return; }
   const ranges = scene3d.ranges.get(id);
   if (!ranges) return;
   const tint = hex ? new THREE.Color(hex) : null;
@@ -3832,6 +3840,15 @@ function addGameLayers() {
   map.addSource('check-rings', { type: 'geojson', data: fc([]) });
   map.addLayer({ id: 'check-rings', type: 'line', source: 'check-rings', paint: { 'line-color': ['get', 'color'], 'line-width': 4 } });
 
+  // Named open spaces: invisible until they're choices in the zone, then tinted like buildings (tintBuilding).
+  map.addSource('open-spaces', { type: 'geojson', data: fc(openSpaces.map(o => ({ type: 'Feature', id: o.id, properties: {},
+    geometry: { type: 'MultiPolygon', coordinates: o.outline } }))) });
+  const openTint = ['coalesce', ['feature-state', 'color'], '#000000'], tinted0 = ['!=', ['feature-state', 'color'], null];
+  map.addLayer({ id: 'open-spaces-fill', type: 'fill', source: 'open-spaces',
+    paint: { 'fill-color': openTint, 'fill-opacity': ['case', tinted0, 0.42, 0] } }, 'zone-floor');
+  map.addLayer({ id: 'open-spaces-line', type: 'line', source: 'open-spaces',
+    paint: { 'line-color': openTint, 'line-width': 3, 'line-opacity': ['case', tinted0, 0.95, 0] } }, 'zone-floor');
+
   // Invisible copy of the buildings, used only to find which building the pointer is over.
   map.addSource('buildings', { type: 'geojson', data: fc(pack.buildings.map(b => ({ type: 'Feature', id: b.id,
     properties: { h: b.height, base: b.minHeight }, geometry: { type: 'MultiPolygon', coordinates: b.outline } }))) });
@@ -3853,9 +3870,15 @@ function addGameLayers() {
     'circle-radius': ['get', 'r'], 'circle-color': ['get', 'color'], 'circle-stroke-color': ['get', 'stroke'], 'circle-stroke-width': 4 } });
   map.setLayoutProperty('dots', 'visibility', 'none');
 
-  map.on('mousemove', 'buildings', onHover);
-  map.on('mouseleave', 'buildings', () => setHover(null));
-  map.on('click', 'buildings', onBuildingClick);
+  // Guessing: the building or open space under the pointer (a building standing in a park wins if it's a choice).
+  const pickAt = e => {
+    const found = map.queryRenderedFeatures(e.point, { layers: ['buildings', 'open-spaces-fill'] });
+    const f = found.find(x => game.zoneBuildings.has(x.id)) || found[0];
+    return { point: e.point, lngLat: e.lngLat, features: f ? [f] : [] };
+  };
+  map.on('mousemove', e => { if (game.phase === 'guess') onHover(pickAt(e)); });
+  map.getCanvas().addEventListener('mouseleave', () => setHover(null));
+  map.on('click', e => { if (game.phase === 'guess') onBuildingClick(pickAt(e)); });
   map.on('render', placeLabels);
   map.on('resize', reaimFlight);
   map.on('click', onMapTap);
@@ -4979,7 +5002,7 @@ function enterZone(zone) {
   refreshHighlights();
   zoneBurst(zone);
   sound('zone-found');
-  toast('ZONE FOUND!', 'warm', 'Pick a hint, then guess one of the highlighted buildings.');
+  toast('ZONE FOUND!', 'warm', 'Pick a hint, then guess one of the highlighted places.');
   $('stage1').classList.remove('on'); $('stage2').classList.add('on');
   flyTo({ center: zone.centre, zoom: 17.5, pitch: 55, bearing: game.camBearing, duration: 2600 }).then(() => {
     show('hintScreen');
@@ -5011,7 +5034,7 @@ function startGuessing() {
   game.phase = 'guess';
   hide('hintScreen');
   $('bannerText').textContent = TOUCH ? `Tap a building, then tap again to guess · ${pack.guessLimit || 3} guesses`
-    : `Click the building · ${pack.guessLimit || 3} guesses · drag or A/D to look around`;
+    : `Click your answer · ${pack.guessLimit || 3} guesses · drag or A/D to look around`;
   $('bannerHint').textContent = game.hint.hint;
   show('banner');
   saveDailyRun();
@@ -5650,12 +5673,12 @@ async function replay() {
 // How to play: four steps, each one picture and one sentence ({tap} becomes Click or Tap, {checks} the real count).
 const TUTORIAL = [
   ['Find the zone', `<div class="tA zone"><i class="you"></i><i class="ring">?</i></div>`,
-    'A zone is hidden around one building near you. Find the zone, then guess the building.'],
+    'A zone is hidden around one place near you: a building, or sometimes a park or field. Find the zone, then guess it.'],
   ['Walk', `<div class="tA walk"><b class="trail"></b><i class="ring"></i><i class="post"></i><i class="pin"></i><i class="you"></i></div>`,
     '{tap} the ground to drop a pin. {tap} the pin again to walk there.'],
   ['Check the heat', `<div class="tA heat"><span style="background:#6f8cff">Cold</span><span style="background:#ff9f1c">Warmer</span><span style="background:#ff4d2e">Hot</span></div>`,
     'Check to feel the heat: warmer means closer to the zone. You get {checks} checks.'],
-  ['Guess the building', `<div class="tA cards"><span>?</span><span>?</span><span>?</span></div>`,
+  ['Guess the place', `<div class="tA cards"><span>?</span><span>?</span><span>?</span></div>`,
     'In the zone, pick a hint card, then {tap} the building. Three guesses.'],
 ];
 const TOUCH = matchMedia('(pointer: coarse)').matches;
@@ -5733,9 +5756,13 @@ const LocalRules = (() => {
     return 2 * 6371000 * Math.asin(Math.sqrt(Math.min(1, h)));
   }
   const isLandmark = b => pack.landmarks.some(l => l.building === b.id);
+  function otherBuildingsInZone(zone, targetId, radius = zone.radius) {
+    return pack.buildings.filter(b => b.id !== targetId && haversine(zone.centre, b.center) <= radius)
+      .sort((a, b) => a.id - b.id);
+  }
   function clueCandidates(zone, targetId) {
-    const inside = r => pack.buildings.filter(b => b.id !== targetId && haversine(zone.centre, b.center) <= r).sort((a, b) => a.id - b.id);
-    const inner = inside(zone.radius - 10), whole = inside(zone.radius);
+    const inner = otherBuildingsInZone(zone, targetId, zone.radius - 10);
+    const whole = otherBuildingsInZone(zone, targetId);
     return [inner.filter(b => !isLandmark(b)), whole.filter(b => !isLandmark(b)), inner].find(p => p.length) || whole;
   }
   function pickClue(zone, pool) {
@@ -5748,17 +5775,37 @@ const LocalRules = (() => {
     const photographed = new Set((pack.cluePhotos || []).map(p => p.building));
     return pickClue(zone, clueCandidates(zone, targetId).filter(b => !isLandmark(b) && photographed.has(b.id)))?.id ?? null;
   }
-  /** Mirrors ZoneClue.text, describe and look: recorded history first (a landmark's obscure fact), else the look. */
+  /** Mirrors ZoneClue.describe: recorded history of a clue building, if available. */
   const usableFormerName = b => !!b.formerName && (!b.name || !givesAway(b.formerName, b.name));
-  function lookClue(b) {
-    const floors = Math.max(1, Math.round(b.height / 3.66));
-    return `One building in the zone is ${floors} ${floors === 1 ? 'storey' : 'storeys'}, ${b.material || 'brick'}.`;
-  }
   function describeClue(b) {
     if (usableFormerName(b)) return `One building in the zone used to be called ${b.formerName}.`;
     if (b.architect) return `One building in the zone was designed by ${b.architect}.`;
     if (b.built != null) return `One building in the zone dates from the ${Math.floor(b.built / 10) * 10}s.`;
-    return lookClue(b);
+    return null;
+  }
+  function categoryNoun(category) {
+    switch (category) {
+      case 'Library': return 'a library';
+      case 'Residence': return 'a residence';
+      case 'College': return 'a college';
+      case 'Athletics': return 'an athletics building';
+      case 'Campus life': return 'a student centre';
+      default: return 'a teaching building';
+    }
+  }
+  /** Mirrors ZoneClue.look: a recognisable type of place or a height clue from the whole zone. */
+  function lookClue(zone, targetId) {
+    const others = otherBuildingsInZone(zone, targetId);
+    const targetCategory = pack.landmarks.find(l => l.building === targetId)?.category;
+    const landmarks = others.map(b => pack.landmarks.find(l => l.building === b.id))
+      .filter(l => l && l.category !== targetCategory);
+    const landmark = pickClue(zone, landmarks);
+    if (landmark) return `There's ${categoryNoun(landmark.category)} in the zone.`;
+    const tallest = others.sort((a, b) => b.height - a.height || a.id - b.id)[0];
+    if (!tallest) return null;
+    const floors = Math.max(1, Math.round(tallest.height / 3.66));
+    return floors === 1 ? 'Every building in the zone is low-rise: one storey.'
+      : `The tallest building in the zone is ${floors} storeys, ${tallest.material ?? 'brick'}.`;
   }
   /** Mirrors ZoneClue.historyFact: the fact a landmark's hard hint uses, if it has a year and names neither it nor the target. */
   function historyFact(b, targetName) {
@@ -5770,16 +5817,16 @@ const LocalRules = (() => {
     ? f[0].toLowerCase() + f.slice(1) : f;
   function clueText(zone, targetId) {
     const photoId = clueBuilding(zone, targetId);
-    if (photoId != null) return describeClue(buildings.get(photoId));
+    if (photoId != null) return describeClue(buildings.get(photoId)) ?? lookClue(zone, targetId);
     const candidates = clueCandidates(zone, targetId);
     if (candidates.length && isLandmark(candidates[0])) {
-      const target = pack.landmarks.find(l => l.building === targetId)?.name;
+      const target = [...pack.landmarks, ...openLandmarks].find(l => l.building === targetId)?.name;   // open spaces too, like ZoneClue
       const fact = b => historyFact(b, target);
       const b = pickClue(zone, candidates.filter(fact));
       if (b) return `About one building in the zone: ${startOfSentence(fact(b))}`;
     }
-    const b = pickClue(zone, candidates.filter(o => usableFormerName(o) || o.architect || o.built != null)) || pickClue(zone, candidates);
-    return b ? describeClue(b) : null;
+    const b = pickClue(zone, candidates.filter(o => usableFormerName(o) || o.architect || o.built != null));
+    return (b ? describeClue(b) : null) ?? lookClue(zone, targetId);
   }
   // In the zone: within a check's reach of the circle, or within BUILDING_REACH of a zone building's walls (big
   // buildings reach past the circle's edge). Mirrors Expedition.reachesZone and CampusMap.isNear.
@@ -5998,6 +6045,8 @@ const LocalRules = (() => {
     // Prefer buildings with a real fact or recorded history (the hard hint is then history; mirrors CampusMap.targets).
     // On sparse campuses those may never fit a valid zone, so later attempts fall back to every landmark.
     const good = pack.landmarks.filter(l => (l.facts || []).length || hasHistory(buildings.get(l.building)));
+    // About one round in six is about a named open space (mirrors Expedition.begin; never in practice).
+    const openTries = !practising && openLandmarks.length && Math.random() < 1 / 6 ? 1500 : 0;
     // No repeats: skip this campus's recent answers (the last 40% of the pool, at most 20) while other targets fit.
     const recentKey = 'recentTargets:' + pack.id;
     let recent = [];
@@ -6006,7 +6055,7 @@ const LocalRules = (() => {
     recent = recent.slice(-recentLimit);
     // Valid zones are rare on sparse campuses (e.g. Laval), but the zone check is cheap, so try many.
     for (let attempt = 0; attempt < 5000; attempt++) {
-      const pool = good.length && (attempt < 3500 || practising) ? good : pack.landmarks;
+      const pool = attempt < openTries ? openLandmarks : good.length && (attempt < 3500 || practising) ? good : pack.landmarks;
       const target = pool[Math.floor(Math.random() * pool.length)];
       if (attempt < 2500 && recent.includes(target.building)) continue;
       const building = buildings.get(target.building);
@@ -6020,7 +6069,7 @@ const LocalRules = (() => {
       const startPoint = starts[Math.floor(Math.random() * starts.length)];
       const route = shortestRoute(startPoint, p => playerInZone(zone, p),
         p => zoneGap(zone, p), 300000);
-      if (!route) continue;
+      if (!route || route.metres < nearest * 0.5) continue;   // a big zone building can reach out to the start (Expedition.MIN_WALK_SHARE)
       if (recentLimit > 0) store.set(recentKey, JSON.stringify([...recent.filter(id => id !== target.building), target.building].slice(-recentLimit)));
       return begin(target, building, zone, startPoint, route, practising ? 'practice' : 'unlimited', null, difficulty);
     }
@@ -6144,8 +6193,14 @@ const LocalRules = (() => {
     if (result.length) factCache.set(key, result);
     return result;
   }
+  /** Stage two's choices: the zone's buildings and named open spaces (CampusMap.choicesIn). */
+  const zoneChoices = z => [...zoneBuildings(z), ...openSpaces.filter(o => inZone(z, o.center))].sort((a, b) => a.id - b.id);
   function appearance() {
     const b = round.building, list = zoneBuildings(round.zone);
+    if (b.open) {   // mirrors Expedition.appearance
+      const spaces = openSpaces.filter(o => inZone(round.zone, o.center)).length;
+      return `It's open ground, not a building: ${spaces === 1 ? 'the only named open space' : `one of the ${spaces} named open spaces`} in the zone, ${/^[aeiou]/.test(b.kind) ? 'an' : 'a'} ${b.kind}.`;
+    }
     const taller = list.filter(o => o.height > b.height + 0.5).length, shorter = list.filter(o => o.height < b.height - 0.5).length;
     const rank = !taller ? 'the tallest' : !shorter ? 'the shortest' : taller === 1 ? 'the second-tallest' : taller === 2 ? 'the third-tallest' : 'a mid-height one';
     const floors = Math.max(1, Math.round(b.height / 3.66));
@@ -6173,6 +6228,11 @@ const LocalRules = (() => {
     College: 'Students belong to it as members of a college, with its own common rooms and events.',
     Athletics: 'Students go there to work out, train, or watch a game.',
     'Campus life': 'Students go there for services, food, or clubs rather than classes.',
+    Field: 'Students go there for intramurals, practices, or to watch a game.',
+    Quad: 'Students sit there, meet friends, or cut across it between classes.',
+    Square: 'Students cross it or meet there on the way to class.',
+    Garden: 'Students go there for a quiet walk or to sit among the plants.',
+    Park: 'Students go there to relax, read on the grass, or get some air.',
   };
   const listed = items => items.length === 1 ? items[0]
     : items.slice(0, -1).join(', ') + (items.length > 2 ? ',' : '') + ' and ' + items[items.length - 1];
@@ -6194,12 +6254,12 @@ const LocalRules = (() => {
       const list = ((t.facts || []).length ? t.facts : await facts(t.wikipedia, t.name)).filter(f => !givesAway(f, t.name));
       // Keep levels distinct: normal uses the best-known fact only when another is left for hard.
       const fact = level === 'hard' ? (list.length === 1 ? list[0] : list[1] || null) : list.length >= 2 ? list[0] : null;
-      text = level === 'normal' ? `It's ${article}${category} building. `
+      text = level === 'normal' ? `It's ${article}${category}${round.building.open ? ', not a building. ' : ' building. '}`
         + (fact || campusLife(t))
         : (fact || history());
     }
     round.hint = level;
-    return ok({ type: 'hint', level, multiplier: MULT[level], hint: text, zoneBuildings: zoneBuildings(round.zone).map(b => b.id) });
+    return ok({ type: 'hint', level, multiplier: MULT[level], hint: text, zoneBuildings: zoneChoices(round.zone).map(b => b.id) });
   }
 
   async function guess(body) {
@@ -6299,7 +6359,7 @@ const LocalRules = (() => {
     },
     restore: state => {
       const puzzle = packDaily(campusDate());
-      const target = pack.landmarks.find(l => l.id === state?.targetId);
+      const target = [...pack.landmarks, ...openLandmarks].find(l => l.id === state?.targetId);
       if (!puzzle || !target || target.id !== puzzle.landmark || !state?.id
           || !['find', 'identify'].includes(state.stage) || !Array.isArray(state.track)
           || !Array.isArray(state.checks) || !Array.isArray(state.guesses)
@@ -6878,7 +6938,7 @@ function restoreDailyRun(run) {
     refreshHighlights();
     lookAroundMode();
     if (run.phase === 'guess') {
-      $('bannerText').textContent = `Click the building · ${3 - game.guessed.size} guesses left · drag or A/D to look around`;
+      $('bannerText').textContent = `Click your answer · ${3 - game.guessed.size} guesses left · drag or A/D to look around`;
       $('bannerHint').textContent = game.hint.hint;
       show('banner');
     } else {
@@ -7513,7 +7573,11 @@ for (const card of document.querySelectorAll('.hintcard')) {
   partsOf.clear();
   for (const b of pack.buildings) if (b.partOf != null) partsOf.set(b.partOf, [...(partsOf.get(b.partOf) || []), b.id]);
   named = pack.buildings.filter(b => b.name && b.partOf == null);
-  labelled = pack.buildings.filter(labelOf);
+  openSpaces = (pack.openSpaces || []).map(o => ({ id: o.id, name: o.name, lon: o.lon, lat: o.lat, center: [o.lon, o.lat],
+    height: 0, material: o.kind, kind: o.kind, open: true, outline: o.outline, area: o.area, category: OPEN_CATEGORY[o.kind] }));
+  openLandmarks = openSpaces.map(o => ({ id: o.id, building: o.id, name: o.name, category: o.category, facts: [], services: [] }));
+  for (const o of openSpaces) buildings.set(o.id, o);
+  labelled = [...pack.buildings.filter(labelOf), ...openSpaces];
   if (pack.mascot) $('mascotLine').textContent = ` · Play as ${pack.mascot.name}`
     + (mascotNamesItself(pack.mascot) ? '' : ` the ${pack.mascot.species}`);
   landmarkBuildings = named.filter(b => b.category);
