@@ -993,64 +993,16 @@ function isOpen(p) {
   return c >= 0 && r >= 0 && c < grid.cols && r < grid.rows && !grid.blocked[r * grid.cols + c];
 }
 
-// ---------- camera assist: keep the mascot in view ----------
-/**
- * When a building stands between the camera and the mascot, the camera cranes up (tilts towards top-down) just far
- * enough to see him over it, then eases back to the pitch you chose once the way is clear. It never snaps: it lifts
- * quickly and settles slowly, and it waits while the camera is flying or you have panned away from the mascot.
- * `lift` is how many degrees of pitch the assist has taken off the pitch you chose.
- */
+// ---------- camera ----------
+// The camera stays where you put it. (It used to tilt towards top-down whenever a building hid the mascot, which
+// made the view lurch while walking; now his outline shows through buildings instead: render, AVATAR_XRAY_PITCH.)
 const PLAYER_MAX_ZOOM = 22;
-const ASSIST_SIDE = 1.8;             // metres either side of his middle that must be in sight too
-const ASSIST_CHEST = 1.2;            // metres up the mascot the camera keeps in sight (most of him)
-const ASSIST_MIN_PITCH = 8;          // it may crane up as far as nearly straight down
-const ASSIST_LIFT_TIME = 0.12, ASSIST_SETTLE_TIME = 0.6;   // seconds to close most of the gap, up and back
-const cameraAssist = { lift: 0 };
-const metresPerCssPixel = (zoom, lat) => 40075016.686 * Math.cos(lat * Math.PI / 180) / (512 * 2 ** zoom);
 /** Is the grid solid at x, y metres from its south-west corner and z metres up? */
 function solidAt(x, y, z) {
   const c = Math.floor(x / CELL), r = Math.floor(y / CELL);
   if (c < 0 || r < 0 || c >= grid.cols || r >= grid.rows) return false;
   const i = r * grid.cols + c;
   return z >= grid.base[i] && z < grid.height[i];
-}
-/** Does a building block the line from the mascot's chest at `at` to a camera this far away at this bearing and pitch? */
-function viewBlocked(at, bearing, pitch, distance) {
-  const tilt = pitch * Math.PI / 180, back = (bearing + 180) * Math.PI / 180;
-  const dx = Math.sin(back) * Math.sin(tilt), dy = Math.cos(back) * Math.sin(tilt), dz = Math.cos(tilt);
-  const above = dz > 1e-3 ? (grid.top - ASSIST_CHEST) / dz : distance;   // past the tallest roof: clear
-  const reach = Math.min(distance, above);
-  const x0 = (at[0] - grid.west) * M_LON, y0 = (at[1] - grid.south) * M_LAT;
-  // Three sightlines: his middle and either side of him (a wall's edge beside him hides half his body).
-  const sx = Math.cos(back), sy = -Math.sin(back);
-  for (const side of [0, -ASSIST_SIDE, ASSIST_SIDE]) {
-    const ox = x0 + sx * side, oy = y0 + sy * side;
-    for (let s = 1; s <= reach; s += 0.5) if (solidAt(ox + dx * s, oy + dy * s, ASSIST_CHEST + dz * s)) return true;
-  }
-  return false;
-}
-/** The pitch the camera should have: the one you chose, or as little less as shows the mascot. */
-function assistedPitch(chosen) {
-  const tr = map.transform, centre = tr.center;
-  const distance = tr.cameraToCenterDistance * metresPerCssPixel(tr.zoom, centre.lat);
-  for (let pitch = chosen; pitch > ASSIST_MIN_PITCH; pitch -= 2) {
-    if (!viewBlocked(game.pos, tr.bearing, pitch, distance)) return pitch;
-  }
-  return ASSIST_MIN_PITCH;
-}
-/** Each frame: ease the pitch towards what keeps the mascot in view. */
-function assistCamera(dt) {
-  if (map.isEasing()) { cameraAssist.lift = 0; return; }   // a flight sets its own pitch; never fight it
-  const following = grid.base && game.pos && LOOK_PHASES.has(game.phase) && !game.mapView
-    && distOf([map.getCenter().lng, map.getCenter().lat], game.pos) < 6;
-  const chosen = map.getPitch() + cameraAssist.lift;
-  const want = following ? chosen - assistedPitch(chosen) : 0;
-  const time = want > cameraAssist.lift ? ASSIST_LIFT_TIME : ASSIST_SETTLE_TIME;
-  let lift = cameraAssist.lift + (want - cameraAssist.lift) * (1 - Math.exp(-dt / time));
-  if (Math.abs(want - lift) < 0.05) lift = want;
-  if (lift === cameraAssist.lift) return;
-  cameraAssist.lift = lift;
-  map.jumpTo({ pitch: chosen - lift });
 }
 
 /** The avatar's body (a little wider than the server's check) must stay clear, so the server never refuses a move. */
@@ -1093,6 +1045,10 @@ async function api(action, body = {}) {
 // Each facade tile is one window bay (BAY metres wide) by one floor (FLOOR metres tall), so windows line up
 // with real floors and stay fixed as the camera moves.
 const BAY = 4, FLOOR = 3.66, ROOF_TILE = 8;
+/** Stretch (0.9-1.1x) that fits a whole number of floors into a wall this tall, so the top floor isn't cut by the roof. */
+const floorFit = top => top >= FLOOR * 0.75 ? Math.max(1, Math.round(top / FLOOR)) / (top / FLOOR) : 1;
+/** The same for bays along a straight run of wall, so no window is cut at a corner. */
+const bayFit = run => run >= BAY * 0.75 ? Math.max(1, Math.round(run / BAY)) / (run / BAY) : 1;
 const MATERIALS = ['brick', 'stone', 'glass', 'concrete'];
 // ---------- light: time-of-day looks (presentation only: no rule reads them) ----------
 // az: compass bearing towards the sun; height: its height per metre of distance (tan of its elevation).
@@ -1808,7 +1764,8 @@ function addGable(g, roofs, tile, roofTint, walls, wallTint) {
   }
   for (const u of [g.u0, g.u1]) {
     const tri = [P(u, g.v0, g.wallTop), P(u, g.v1, g.wallTop), P(u, g.vm, g.ridge)];
-    const uvs = [[0, g.wallTop / FLOOR], [(g.v1 - g.v0) / BAY, g.wallTop / FLOOR], [(g.vm - g.v0) / BAY, g.ridge / FLOOR]];
+    const kv = floorFit(g.wallTop), ku = bayFit(g.v1 - g.v0);   // matches the walls below (buildMeshes)
+    const uvs = [[0, g.wallTop / FLOOR * kv], [(g.v1 - g.v0) / BAY * ku, g.wallTop / FLOOR * kv], [(g.vm - g.v0) / BAY * ku, g.ridge / FLOOR * kv]];
     for (let k = 0; k < 3; k++) {
       walls.pos.push(...tri[k]); walls.uv.push(...uvs[k]);
       walls.shade.push(wallTint[0] * 0.9, wallTint[1] * 0.9, wallTint[2] * 0.9);
@@ -2126,12 +2083,60 @@ let ORIGIN = [-79.3955, 43.6629];
 const toLocal = ([lon, lat]) => [(lon - ORIGIN[0]) * M_LON, (lat - ORIGIN[1]) * M_LAT];
 
 /** Builds one merged mesh per facade material plus one for roofs; remembers each building's vertex range. */
+/**
+ * Climbing towers (e.g. McMaster's Alpine Tower): timber legs up from each corner that pinch in to an hourglass waist
+ * at mid-height, rungs every 2.5 m, and bright climbing holds. Drawing only; the footprint still blocks walking.
+ */
+function climbingFrames(list) {
+  const timber = [[], []], holds = [], up = new THREE.Vector3(0, 1, 0);
+  const TIMBER = [new THREE.Color('#a4743f'), new THREE.Color('#8a5a2b')];
+  const pole = (a, b, r, into) => {
+    const from = new THREE.Vector3(...a), to = new THREE.Vector3(...b), length = from.distanceTo(to);
+    if (length < 0.05) return;
+    const g = new THREE.CylinderGeometry(r, r, length, 6, 1);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, to.clone().sub(from).normalize()));
+    g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+    const flat = g.toNonIndexed(), c = TIMBER[timber.indexOf(into)], n = flat.attributes.position.count;
+    flat.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: n }, () => [c.r, c.g, c.b]).flat(), 3));
+    into.push(flat);
+  };
+  const HOLD = ['#ff4d6d', '#ffd23f', '#3fb6ff', '#5fd35f', '#b06bff'];
+  for (const b of list) {
+    const ring = b.outline[0][0].map(toLocal).slice(0, -1);
+    if (ring.length < 3) continue;
+    const cx = ring.reduce((t, p) => t + p[0], 0) / ring.length, cy = ring.reduce((t, p) => t + p[1], 0) / ring.length;
+    const top = Math.max(4, b.height || 8), waist = 0.55;   // the waist is 55% as wide as the base and top
+    const at = (p, z) => { const k = 1 - (1 - waist) * Math.sin(Math.PI * z / top); return [cx + (p[0] - cx) * k, cy + (p[1] - cy) * k, z]; };
+    const STEPS = 8;
+    ring.forEach((p, i) => {
+      for (let k = 0; k < STEPS; k++) pole(at(p, top * k / STEPS), at(p, top * (k + 1) / STEPS), 0.16, timber[0]);
+      const q = ring[(i + 1) % ring.length];
+      for (let z = 1.2; z < top; z += 2.5) pole(at(p, z), at(q, z), 0.09, timber[1]);
+      for (let z = 0.8; z < top - 0.5; z += 1.1) {   // holds on the panel between this leg and the next
+        const t = ((i * 7 + Math.round(z * 3)) % 9 + 1) / 10, a = at(p, z), c = at(q, z);
+        holds.push([0.22, 0.22, 0.16, a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t, z, HOLD[(i + Math.round(z)) % HOLD.length]]);
+      }
+    });
+  }
+  const group = new THREE.Group();
+  const poles = [...timber[0], ...timber[1]];
+  if (poles.length) {
+    const mesh = new THREE.Mesh(mergeGeometries(poles), withLook(new THREE.MeshBasicMaterial({ vertexColors: true })));
+    mesh.castShadow = true;
+    group.add(mesh);
+  }
+  if (holds.length) group.add(new THREE.Mesh(blockGeometry(holds), withLook(new THREE.MeshBasicMaterial({ vertexColors: true }))));
+  return group;
+}
+
 function buildMeshes() {
   const walls = Object.fromEntries(FACADE_TYPES.map(m => [m, { pos: [], uv: [], shade: [], tan: [], bit: [] }]));
   const roofSets = Object.fromEntries(ROOF_TYPES.map(r => [r, { pos: [], uv: [], shade: [], tan: [], bit: [] }]));
   const rooftop = [];   // penthouses and rooftop units, as shaded boxes
+  const frames = [];   // climbing towers and play structures (tools/apply_structures.py): open frames, not blocks
   for (const b of buildingsToDraw()) {
     if (b.flat) continue;
+    if (b.structure) { frames.push(b); continue; }
     const m = facadeFor(b);
     // Overlapping OSM building parts often share a height; a few centimetres' stagger stops their roofs z-fighting.
     // A part starting a little above the ground (OSM min_height under RAISED) would float: it goes down to the ground.
@@ -2159,7 +2164,23 @@ function buildMeshes() {
         let area = 0;
         for (let i = 0; i < pts.length - 1; i++) area += pts[i][0] * pts[i + 1][1] - pts[i + 1][0] * pts[i][1];
         const outward = (area > 0 ? 1 : -1) * (ringIndex === 0 ? 1 : -1);
-        let along = 0;
+        // Bays restart at each corner and are stretched to fit each straight run of wall a whole number of times, so
+        // no window is cut in half at a corner. A run is consecutive segments turning less than 20° (a curved wall
+        // mapped as many short segments is one run).
+        const uStart = [], uEnd = [];
+        for (let i = 0, run = []; i < pts.length - 1; i++) {
+          run.push(i);
+          const d0 = [pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]], next = pts[i + 2];
+          const d1 = next && [next[0] - pts[i + 1][0], next[1] - pts[i + 1][1]];
+          const turn = d1 ? Math.abs(Math.atan2(d0[0] * d1[1] - d0[1] * d1[0], d0[0] * d1[0] + d0[1] * d1[1])) : Math.PI;
+          if (turn < 0.35 && i < pts.length - 2) continue;
+          const lens = run.map(k => Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]));
+          const fit = bayFit(lens.reduce((t, l) => t + l, 0));
+          let u = 0;
+          run.forEach((k, j) => { uStart[k] = u; u += lens[j] / BAY * fit; uEnd[k] = u; });
+          run = [];
+        }
+        const kv = floorFit(top);   // whole floors up to the roof
         for (let i = 0; i < pts.length - 1; i++) {
           const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
           const len = Math.hypot(bx - ax, by - ay);
@@ -2168,8 +2189,7 @@ function buildMeshes() {
           const facing = nx * SUN[0] + ny * SUN[1];   // walls turned to the sun are lit; the rest sit in shade
           const light = LOOK.shade + (LOOK.lit - LOOK.shade) * Math.max(0, facing) + 0.06 * Math.max(0, -facing);
           const ta = shaped ? shaped.wallTopAt(ax, ay) : top, tb = shaped ? shaped.wallTopAt(bx, by) : top;
-          const u0 = along / BAY, u1 = (along + len) / BAY, v0 = base / FLOOR, va = ta / FLOOR, vb = tb / FLOOR;
-          along += len;
+          const u0 = uStart[i], u1 = uEnd[i], v0 = base / FLOOR * kv, va = ta / FLOOR * kv, vb = tb / FLOOR * kv;
           w.pos.push(ax, ay, base, bx, by, base, bx, by, tb, ax, ay, base, bx, by, tb, ax, ay, ta);
           w.uv.push(u0, v0, u1, v0, u1, vb, u0, v0, u1, vb, u0, va);
           // Grime: walls darken towards the ground (bottom vertices), so facades don't look freshly printed.
@@ -2236,6 +2256,7 @@ function buildMeshes() {
     group.add(new THREE.Mesh(geometry, withParallax(new THREE.MeshBasicMaterial({ map: pixelTexture(draw), vertexColors: true,
       side: THREE.DoubleSide }), heightTexture(draw, raised), [relief / tile, relief / tile])));
   }
+  if (frames.length) group.add(climbingFrames(frames));
   return group;
 }
 
@@ -2272,6 +2293,7 @@ function buildGround() {
       heightTexture(kinds[kind]), [relief, relief]);
     const lawn = new THREE.Mesh(geometry, material);
     lawn.userData.flat = true;   // flat ground doesn't cast shadows
+    lawn.userData.lawn = true;   // drawn under the map's rings and zone (renderLawns)
     // Flat layers never write depth, so overlapping ones can't z-fight: they paint in a fixed order, before buildings.
     lawn.renderOrder = { wood: -5, lawn: -4, garden: -3, pitch: -2 }[kind];
     group.add(lawn);
@@ -2748,6 +2770,7 @@ function buildTraffic() {
   try { layer.scene.add(layer.furniture = buildStreetFurniture(roads, mains)); } catch (error) { console.warn('street furniture', error); }
   if (layer.detail) layer.scene.remove(layer.detail);
   try { layer.scene.add(layer.detail = buildStreetDetail(roads, mains)); } catch (error) { console.warn('street detail', error); }
+  layer.smallShown = undefined;   // re-applied next frame
   layer.traffic = { fleets };
   return true;
 }
@@ -3520,7 +3543,13 @@ function buildingLayer() {
       this.scene.add(this.sun, this.sun.target);
       this.avatarShadow = new THREE.Group();
       this.scene.add(this.avatarShadow);
-      this.scene.add(hazePlane());
+      // Lawns (and the haze plane under them) go in their own scene, drawn by 'lawns-3d' before the map's walkways,
+      // zone, pulses and check rings, so grass no longer paints over those. Shadows land on the sheet, not the lawns.
+      this.lawnScene = new THREE.Scene();
+      this.lawnScene.add(hazePlane());
+      const lawns = [];
+      ground.traverse(o => { if (o.userData.lawn) lawns.push(o); });
+      for (const lawn of lawns) { lawn.parent.remove(lawn); this.lawnScene.add(lawn); }
       if (LOOK.lamps > 0) this.scene.add(buildLamps(LOOK.lamps));
       try { this.scene.add(this.sky = buildSky()); } catch (error) { console.warn('sky', error); }
       // Decoration only: if any of it fails, the game still loads without it.
@@ -3564,6 +3593,15 @@ function buildingLayer() {
       const ex = PARALLAX_EYE.value.x, ey = PARALLAX_EYE.value.y, ahead = Math.hypot(fx - ex, fy - ey);
       // Haze: in fog, rain or snow it closes in around the camera; otherwise it's clear across the campus and
       // thickens to the horizon colour past its edge, so the view ends at the campus, not empty land beyond.
+      // Small street things (traffic lights, signs, curbs, hydrants, benches) are thinner than a pixel from far away
+      // and flicker as the camera moves: hide them past ~1.2 m per drawing-buffer pixel (with a little hysteresis).
+      const pixelMetres = Math.hypot(ahead, PARALLAX_EYE.value.z) * 0.67 / canvas.height;
+      const showSmall = pixelMetres < (this.smallShown === false ? 1.0 : 1.2);
+      if (showSmall !== this.smallShown) {
+        this.smallShown = showSmall;
+        if (this.furniture) this.furniture.visible = showSmall;
+        if (this.detail) this.detail.visible = showSmall;
+      }
       const fogged = LOOK.hazeNear != null, reach = campusReach();
       if (fogged) LOOK_UNIFORMS.lookEye.value.set(ex, ey); else LOOK_UNIFORMS.lookEye.value.set(reach.x, reach.y);
       if (this.sky) updateSky(this.sky, PARALLAX_EYE.value, seconds);
@@ -3589,8 +3627,10 @@ function buildingLayer() {
       const pitch = this.map.getPitch();
       LOOK_UNIFORMS.lookHazeMax.value = (fogged ? LOOK.hazeMax : 0.97) * Math.min(1, Math.max(0, (pitch - 30) / 30));
       const hidden = pitch > AVATAR_XRAY_PITCH;   // buildings hide the mascot, except seen from nearly overhead
+      // His body hides behind buildings, but his border never does: behind a building you see his outline through it.
       if (avatarOnTop && avatarOnTop.depthTest !== hidden) {
-        for (const material of [avatarOnTop, ...outlineMaterials]) material.depthTest = hidden;
+        avatarOnTop.depthTest = hidden;
+        for (const material of outlineMaterials) material.depthTest = false;
       }
       this.renderer.resetState();
       const mascot = this.avatarOutline;
@@ -3601,6 +3641,16 @@ function buildingLayer() {
       this.renderer.clearDepth();   // trees and lamps out; the map's own layers after this one see only the buildings
       this.renderer.render(this.occluders, this.camera);
       this.renderer.render(mascot, this.camera);
+    },
+    /** Draws the lawns, from 'lawns-3d' (a map layer under the rings and zone), with this layer's renderer. */
+    renderLawns(matrix) {
+      if (!this.renderer || !this.lawnScene) return;
+      this.camera.projectionMatrix.fromArray(matrix).multiply(model);
+      this.renderer.resetState();
+      const shadows = this.renderer.shadowMap.enabled;
+      this.renderer.shadowMap.enabled = false;   // nothing here casts or receives
+      this.renderer.render(this.lawnScene, this.camera);
+      this.renderer.shadowMap.enabled = shadows;
     },
     /** Keep the sun's shadow box around what the camera sees: crisp up close, wide when zoomed out. */
     aimSun() {
@@ -3788,6 +3838,8 @@ function addGameLayers() {
   map.addLayer({ id: 'buildings', type: 'fill-extrusion', source: 'buildings', paint: {
     'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': ['get', 'base'], 'fill-extrusion-opacity': 0 } });
   map.addLayer(buildingLayer());
+  map.addLayer({ id: 'lawns-3d', type: 'custom', renderingMode: '3d',
+    render: (gl, matrix) => scene3d.layer?.renderLawns(matrix) }, 'walkways');
 
   for (const id of ['markers', 'pin', 'beacon', 'avatar']) {
     map.addSource(id, { type: 'geojson', data: fc([]) });
@@ -3878,11 +3930,44 @@ function labelScreen(lngLat, z, width, height) {
 }
 /** Is a building's roof hidden from the camera by another building, or lost in the haze? (Cached a few times a second.) */
 const labelHidden = new Map();
+/**
+ * Where a building's 3D label sits: its centre when that is inside the building, else the point inside its footprint
+ * nearest the centre that keeps a few metres from the walls. A third of the mapped centres are outside the walls (OSM
+ * label nodes, L- and U-shaped buildings). Labels only: zone membership still uses the centre (rules).
+ */
+const labelSpots = new Map();
+function labelSpot(b) {
+  if (labelSpots.has(b.id)) return labelSpots.get(b.id);
+  const rings = (b.outline || []).map(polygon => polygon[0]).filter(r => r && r.length >= 4);
+  let spot = b.center;
+  if (rings.length && !rings.some(r => inRing(r, b.center))) {
+    const [cx, cy] = toLocal(b.center);
+    let best = -Infinity;
+    for (const ring of rings) {
+      const local = ring.map(toLocal), xs = local.map(p => p[0]), ys = local.map(p => p[1]);
+      const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), n = 16;
+      for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
+        const x = x0 + (x1 - x0) * i / n, y = y0 + (y1 - y0) * j / n, ll = [ORIGIN[0] + x / M_LON, ORIGIN[1] + y / M_LAT];
+        if (!inRing(ring, ll)) continue;
+        let edge = Infinity;
+        for (let k = 1; k < local.length; k++) {
+          const [ax, ay] = local[k - 1], [bx, by] = local[k], L = (bx - ax) ** 2 + (by - ay) ** 2;
+          const t = L ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L)) : 0;
+          edge = Math.min(edge, Math.hypot(ax + (bx - ax) * t - x, ay + (by - ay) * t - y));
+        }
+        const score = Math.min(edge, 6) * 4 - Math.hypot(x - cx, y - cy);
+        if (score > best) { best = score; spot = ll; }
+      }
+    }
+  }
+  labelSpots.set(b.id, spot);
+  return spot;
+}
 function labelOccluded(b, now) {
   const seen = labelHidden.get(b.id);
   if (seen && now - seen.at < 250) return seen.hidden;
   let hidden = false;
-  const eye = PARALLAX_EYE.value, [x, y] = toLocal(b.center), top = (b.height || 5) + 1;
+  const eye = PARALLAX_EYE.value, [x, y] = toLocal(labelSpot(b)), top = (b.height || 5) + 1;
   const reach = campusReach();
   if (LOOK.hazeNear == null && Math.hypot(x - reach.x, y - reach.y) > reach.r + 200) hidden = true;   // in the haze
   else if (grid.top != null) {
@@ -3927,7 +4012,7 @@ function placeLabels() {
       // In 3D: the roof's true screen position, and no label for a building you can't see. The map: beside the dot.
       let p, y;
       if (solid) {
-        p = labelScreen(b.center, (b.height || 5) + 1, width, height);
+        p = labelScreen(labelSpot(b), (b.height || 5) + 1, width, height);
         if (!p || labelOccluded(b, now)) continue;
         y = p.y - 6;
       } else {
@@ -5747,7 +5832,13 @@ const LocalRules = (() => {
    * 8-way A* from start to the nearest cell satisfying goal, then corner-cutting where clear.
    * {@code estimate(p)} must never overestimate the remaining metres; the search gives up after a budget.
    */
-  function shortestRoute(start, goal, estimate = () => 0, budget = 400000) {
+  /**
+   * The shortest walk from start to a cell where goal() holds, over the 1.5 m grid. With anyAngle (tap-to-walk travel)
+   * it is Lazy Theta*: a cell may link straight to any earlier cell it can see, so routes take the truly shorter side
+   * of a building (8-way grid steps overstate diagonals by up to 8%, which can send a walk round the long way). The
+   * zone route keeps plain 8-way steps: it is the yardstick the Java rules measure the same way.
+   */
+  function shortestRoute(start, goal, estimate = () => 0, budget = 400000, anyAngle = false) {
     const n = grid.cols * grid.rows, cost = new Float32Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1);
     const done = new Uint8Array(n);
     const s0 = rowOf(start[1]) * grid.cols + colOf(start[0]);
@@ -5758,10 +5849,24 @@ const LocalRules = (() => {
     cost[s0] = 0;
     let expanded = 0;
     const centreOf = cell => [grid.west + (cell % grid.cols + 0.5) * CELL / M_LON, grid.south + (Math.floor(cell / grid.cols) + 0.5) * CELL / M_LAT];
+    const sees = (a, b) => a === s0 ? chordClear(start, centreOf(b)) : chordClear(centreOf(a), centreOf(b));
     let found = -1;
     while (heap.length) {
       const [, cell] = pop();
       if (done[cell]) continue;
+      if (anyAngle && prev[cell] >= 0 && !sees(prev[cell], cell)) {
+        // Lazy Theta*: the hoped-for straight link is blocked, so take the best already-settled neighbour instead.
+        const c = cell % grid.cols, r = (cell - c) / grid.cols;
+        let best = Infinity, from = -1;
+        for (let dr = -1; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+          const cc = c + dc, rr = r + dr, nb = rr * grid.cols + cc;
+          if ((!dr && !dc) || cc < 0 || rr < 0 || cc >= grid.cols || rr >= grid.rows || !done[nb]) continue;
+          if (dr && dc && (grid.blocked[r * grid.cols + cc] || grid.blocked[rr * grid.cols + c])) continue;
+          const via = cost[nb] + Math.hypot(dc, dr) * CELL;
+          if (via < best) { best = via; from = nb; }
+        }
+        if (from >= 0) { cost[cell] = best; prev[cell] = from; }
+      }
       done[cell] = 1;
       const d = cost[cell];
       if (++expanded > budget) break;
@@ -5772,9 +5877,13 @@ const LocalRules = (() => {
         const cc = c + dc, rr = r + dr;
         if ((!dr && !dc) || cc < 0 || rr < 0 || cc >= grid.cols || rr >= grid.rows || grid.blocked[rr * grid.cols + cc]) continue;
         if (dr && dc && (grid.blocked[r * grid.cols + cc] || grid.blocked[rr * grid.cols + c])) continue;
-        const next = rr * grid.cols + cc, nd = d + (dr && dc ? Math.SQRT2 : 1) * CELL;
+        const next = rr * grid.cols + cc;
+        // Any-angle: link straight to this cell's own predecessor (checked when expanded, above).
+        const via = anyAngle && prev[cell] >= 0 ? prev[cell] : cell;
+        const vc = via % grid.cols, vr = (via - vc) / grid.cols;
+        const nd = via === cell ? d + (dr && dc ? Math.SQRT2 : 1) * CELL : cost[via] + Math.hypot(cc - vc, rr - vr) * CELL;
         if (nd < cost[next]) {
-          cost[next] = nd; prev[next] = cell;
+          cost[next] = nd; prev[next] = via;
           const centre = [grid.west + (cc + 0.5) * CELL / M_LON, grid.south + (rr + 0.5) * CELL / M_LAT];
           push([nd + estimate(centre), next]);
         }
@@ -5889,10 +5998,17 @@ const LocalRules = (() => {
     // Prefer buildings with a real fact or recorded history (the hard hint is then history; mirrors CampusMap.targets).
     // On sparse campuses those may never fit a valid zone, so later attempts fall back to every landmark.
     const good = pack.landmarks.filter(l => (l.facts || []).length || hasHistory(buildings.get(l.building)));
+    // No repeats: skip this campus's recent answers (the last 40% of the pool, at most 20) while other targets fit.
+    const recentKey = 'recentTargets:' + pack.id;
+    let recent = [];
+    try { recent = JSON.parse(store.get(recentKey) || '[]'); } catch (e) { recent = []; }
+    const recentLimit = Math.min(20, Math.floor((good.length || pack.landmarks.length) * 0.4));
+    recent = recent.slice(-recentLimit);
     // Valid zones are rare on sparse campuses (e.g. Laval), but the zone check is cheap, so try many.
     for (let attempt = 0; attempt < 5000; attempt++) {
       const pool = good.length && (attempt < 3500 || practising) ? good : pack.landmarks;
       const target = pool[Math.floor(Math.random() * pool.length)];
+      if (attempt < 2500 && recent.includes(target.building)) continue;
       const building = buildings.get(target.building);
       const zone = zoneAround(building, settings.zoneRadius);
       if (!zone) continue;
@@ -5905,6 +6021,7 @@ const LocalRules = (() => {
       const route = shortestRoute(startPoint, p => playerInZone(zone, p),
         p => zoneGap(zone, p), 300000);
       if (!route) continue;
+      if (recentLimit > 0) store.set(recentKey, JSON.stringify([...recent.filter(id => id !== target.building), target.building].slice(-recentLimit)));
       return begin(target, building, zone, startPoint, route, practising ? 'practice' : 'unlimited', null, difficulty);
     }
     return fail('Could not set up a round. Please retry.');
@@ -5934,7 +6051,7 @@ const LocalRules = (() => {
     if (round.stage !== 'find') return fail('Movement ends once you reach the zone.');
     const to = body.to;
     if (!isOpen(to)) return fail("You can't travel into a building.");
-    const route = shortestRoute(round.pos, p => distOf(p, to) <= CELL, p => Math.max(0, distOf(p, to) - CELL));
+    const route = shortestRoute(round.pos, p => distOf(p, to) <= CELL, p => Math.max(0, distOf(p, to) - CELL), 400000, true);
     if (!route) return fail("You can't get there on foot.");
     const before = round.track.length;
     const points = [...route.points.slice(1), to], steps = [];
@@ -6196,6 +6313,7 @@ const LocalRules = (() => {
     /** Debug only: the hidden zone and target, to verify the daily matches the Java app. */
     debugInfo: () => DEBUG && round ? { zone: round.zone, target: round.target.name } : null,
     debugInZone: p => DEBUG && round ? playerInZone(round.zone, p) : null,   // the zone rule at a spot (tests)
+    debugTravel: (from, to, anyAngle) => DEBUG ? shortestRoute(from, p => distOf(p, to) <= CELL, p => Math.max(0, distOf(p, to) - CELL), 400000, anyAngle) : null,
     debugRoute: () => DEBUG && round ? shortestRoute(round.pos, p => playerInZone(round.zone, p),
       p => zoneGap(round.zone, p))?.points || [] : [],
     async handle(action, body) {
@@ -6436,7 +6554,7 @@ const CAMPUS_VIEW = { zoom: 15.6, pitch: 60 };
  */
 function showCanada(mode = 'visit', firstVisit = false) {
   if (game.phase !== 'title' || game.picking) return;
-  sound('picker-open');
+  sound('campus-fly');   // the flight out to Canada (picker-open is still unrecorded, and this is a flight too)
   game.picking = true; game.orbiting = false; game.firstPick = firstVisit; game.pickMode = mode;
   $('pickerTitle').textContent = mode === 'home' ? (firstVisit ? 'Welcome! Pick your home university' : 'Pick your home university')
     : 'Visit another campus';
@@ -6486,6 +6604,7 @@ function closeCanada() {
   map.setLayoutProperty('campus-dots', 'visibility', 'none');
   for (const pin of game.campusPins) pin.remove();
   $('pickerBar').classList.add('hidden'); setInteractive(false);
+  sound('campus-fly');
   flyTo({ center: ORIGIN, ...CAMPUS_VIEW, bearing: -20, duration: 2600 })
     .then(() => { $('title').classList.remove('hidden'); game.orbiting = true; });
 }
@@ -6954,7 +7073,6 @@ function frame(now) {
     map.jumpTo({ bearing: map.getBearing() + dt * 4 });
   } else if (LOOK_PHASES.has(game.phase) && !game.mapView) {
     if (game.phase === 'walk') renderHud();
-    assistCamera(dt);
     const k = game.keys, on = (a, b) => (k[a] ? 1 : 0) - (k[b] ? 1 : 0);
     // Keys set a target speed; the camera speeds up and slows down into it instead of starting and stopping dead.
     const target = { fwd: on('fwd', 'back'), side: on('strafeRight', 'strafeLeft'), turn: on('right', 'left'),
@@ -7385,6 +7503,7 @@ for (const card of document.querySelectorAll('.hintcard')) {
   renderChoices();
   refreshServerDaily();
   M_LON = M_LAT * Math.cos((pack.bounds.north + pack.bounds.south) / 2 * Math.PI / 180);
+  labelSpots.clear(); labelHidden.clear();   // building ids repeat across campuses
   const categories = new Map(pack.landmarks.map(l => [l.building, l.category]));
   for (const b of pack.buildings) {
     b.center = [b.lon, b.lat];
