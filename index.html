@@ -528,6 +528,13 @@
     font-size: calc(12px * var(--ts)); }
   .seg button + button { border-left: 2px solid #fff8e733; }
   .seg button[aria-checked="true"] { background: var(--paper); color: var(--ink); }
+  /* Difficulty, colour-coded: easy mint, normal gold, hard red (text tinted when not chosen, filled when chosen). */
+  #diffChips button[data-value="easy"] { color: var(--mint); }
+  #diffChips button[data-value="normal"] { color: var(--gold); }
+  #diffChips button[data-value="hard"] { color: #ff7a5c; }
+  #diffChips button[data-value="easy"][aria-checked="true"] { background: var(--mint); color: var(--ink); }
+  #diffChips button[data-value="normal"][aria-checked="true"] { background: var(--gold); color: var(--ink); }
+  #diffChips button[data-value="hard"][aria-checked="true"] { background: var(--hot); color: var(--ink); }
   .seg small { opacity: .7; }
   #title #startBtn { width: 100%; padding: 16px 18px; font-size: calc(20px * var(--ts)); letter-spacing: .06em; }
   #title #modeNote { margin: -2px 0 0; font-size: calc(11px * var(--ts)); opacity: .85; text-align: center;
@@ -684,6 +691,9 @@
     #clueThumb { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 30px + 36px * var(--ts)); } }
   #title { cursor: pointer; }   /* the campus behind it: click to explore */
   #title .card, #title .titleTop, #title nav { cursor: auto; }
+  /* Blurred patches over text in a Street View clue (placed by placeTextPatches). */
+  .textPatch { position: absolute; z-index: 1; pointer-events: none; backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px);
+    background: #8a8f9a55; border-radius: 3px; }
   /* Free exploring: one bar at the top saying how to get back. */
   #roamBar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; gap: 12px;
     align-items: center; padding: 8px 12px; font-size: calc(11px * var(--tsc)); max-width: calc(100vw - 24px); box-sizing: border-box; }
@@ -5680,7 +5690,7 @@ const loadImage = src => new Promise(res => { const img = new Image(); img.onloa
 function clueView(buildingId) {
   const stored = buildingId == null ? null : (pack.cluePhotos || []).find(p => p.building === buildingId);
   if (!stored) return null;
-  return stored.pano ? { pano: stored.pano, heading: stored.heading, pitch: stored.pitch, fov: stored.fov, taken: stored.taken }
+  return stored.pano ? { pano: stored.pano, heading: stored.heading, pitch: stored.pitch, fov: stored.fov, taken: stored.taken, textBoxes: stored.textBoxes }
     : { src: 'packs/' + stored.file, credit: stored.credit };
 }
 async function findClue(view) {
@@ -5689,7 +5699,9 @@ async function findClue(view) {
     if (!GOOGLE_EMBED_KEY) return null;
     // No location parameter: the pano alone places the camera, and a location in the page would give the zone away.
     const q = new URLSearchParams({ key: GOOGLE_EMBED_KEY, pano: view.pano, heading: view.heading, pitch: view.pitch, fov: view.fov });
-    return { embed: 'https://www.google.com/maps/embed/v1/streetview?' + q,
+    // Text found in this view ahead of time (tools/find_streetview_text.py), as angles from the view's centre; Java's
+    // view and the pack's both carry it.
+    return { embed: 'https://www.google.com/maps/embed/v1/streetview?' + q, fov: view.fov, textBoxes: view.textBoxes || [],
       credit: 'Google Street View' + (view.taken ? ' · ' + view.taken : '') };
   }
   const photo = { src: view.src, credit: view.credit };
@@ -5715,9 +5727,31 @@ function embedView(el, photo) {
   const shield = document.createElement('span'); shield.className = 'shield';
   const layer = document.createElement('span'); layer.className = 'zoomLayer'; layer.style.background = 'none';
   layer.append(frame);
+  // Blurred patches over any text in the view (signs, plaques, names), so the clue never names a building. The view
+  // is locked to one angle, so a patch placed from the text's angle stays on it; Google's image itself is untouched.
+  for (const box of photo.textBoxes || []) {
+    const patch = document.createElement('span'); patch.className = 'textPatch'; patch.dataset.box = JSON.stringify(box);
+    layer.append(patch);
+  }
+  el.dataset.fov = photo.fov || 90;
+  patchWatch.observe(el);
   el.append(layer, shield);
+  placeTextPatches(el);
   if (el.id === 'cluePhoto') resetClueZoom();
 }
+/** Puts each text patch where its angles fall in the frame (a flat camera: x = f·tan(yaw), f from the horizontal fov). */
+function placeTextPatches(el) {
+  const w = el.clientWidth, h = el.clientHeight, patches = el.querySelectorAll('.textPatch');
+  if (!w || !h || !patches.length) return;
+  const f = (w / 2) / Math.tan(Number(el.dataset.fov) * Math.PI / 360), rad = Math.PI / 180, CREDIT = 22;
+  for (const patch of patches) {
+    const [yaw0, yaw1, pitch0, pitch1] = JSON.parse(patch.dataset.box);
+    const left = w / 2 + f * Math.tan(yaw0 * rad), right = w / 2 + f * Math.tan(yaw1 * rad);
+    const top = h / 2 - f * Math.tan(pitch1 * rad), bottom = Math.min(h - CREDIT, h / 2 - f * Math.tan(pitch0 * rad));   // never over Google's credit
+    Object.assign(patch.style, { left: `${left}px`, top: `${top}px`, width: `${Math.max(0, right - left)}px`, height: `${Math.max(0, bottom - top)}px` });
+  }
+}
+const patchWatch = new ResizeObserver(entries => { for (const e of entries) placeTextPatches(e.target); });   // pinned, opened, resized
 
 // A click on Google's credit strip still focuses the embed: hand the keyboard straight back to the game.
 addEventListener('blur', () => setTimeout(() => {
