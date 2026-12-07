@@ -2746,6 +2746,8 @@ function buildTraffic() {
   add('bike', 'shirt', paths.length ? [...paths, ...roads] : roads, bikeCount, 4.5, 3.6);
   if (layer.furniture) layer.scene.remove(layer.furniture);
   try { layer.scene.add(layer.furniture = buildStreetFurniture(roads, mains)); } catch (error) { console.warn('street furniture', error); }
+  if (layer.detail) layer.scene.remove(layer.detail);
+  try { layer.scene.add(layer.detail = buildStreetDetail(roads, mains)); } catch (error) { console.warn('street detail', error); }
   layer.traffic = { fleets };
   return true;
 }
@@ -2825,6 +2827,144 @@ function buildStreetFurniture(roads, mains) {
     return mesh;
   });
   group.userData = { lights, bulbs, state: [] };
+  return group;
+}
+/**
+ * Street detail on open ground, drawing only (nothing here blocks walking): curbs along both sides of each street
+ * (with gaps where streets meet), fire hydrants and mailboxes along the curbs, bus shelters on bus routes, and
+ * benches with bins and bike racks along campus walkways. Placed only inside the clear view, never in a building.
+ */
+function buildStreetDetail(roads, mains) {
+  const group = new THREE.Group(), reach = campusReach();
+  const inView = p => Math.hypot(p[0] - reach.x, p[1] - reach.y) < reach.r + 120;
+  const open = p => isOpen([ORIGIN[0] + p[0] / M_LON, ORIGIN[1] + p[1] / M_LAT]);
+  const half = l => l.main ? 5.5 : 4.2;   // half a carriageway, metres
+  const busKeys = new Set(mains.map(l => JSON.stringify(l.pts)));
+  const lines = [...roads.filter(l => !busKeys.has(JSON.stringify(l.pts))).map(l => ({ ...l, main: false })), ...mains.map(l => ({ ...l, main: true }))];   // bus streets are in both
+  // Every street sampled every 2 m into a grid, to keep curbs out of other streets (junctions).
+  const grid = new Map(), key = (x, y) => `${Math.floor(x / 8)},${Math.floor(y / 8)}`;
+  lines.forEach((l, id) => { for (let i = 1; i < l.pts.length; i++) {
+    const a = l.pts[i - 1], b = l.pts[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 2));
+    for (let k = 0; k <= n; k++) { const p = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n], c = key(...p);
+      if (!grid.has(c)) grid.set(c, []); grid.get(c).push({ id, p, h: half(l) }); }
+  } });
+  const inOtherStreet = (p, id) => {
+    const cx = Math.floor(p[0] / 8), cy = Math.floor(p[1] / 8);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const s of grid.get(`${cx + dx},${cy + dy}`) || []) {
+      if (s.id !== id && Math.hypot(s.p[0] - p[0], s.p[1] - p[1]) < s.h + 1.5) return true;
+    }
+    return false;
+  };
+  const curb = [], hydrants = [], mailboxes = [], shelters = [];
+  let curbCount = 0, sinceStop = 200;   // street pieces are short: bus stops count distance across them
+  lines.forEach((l, id) => {
+    const h = half(l);
+    let since = 30 + (id * 37) % 60, sinceMail = 120 + (id * 53) % 200;
+    for (let i = 1; i < l.pts.length && curbCount < 6000; i++) {
+      const a = l.pts[i - 1], b = l.pts[i], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.5) continue;
+      const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len, yaw = Math.atan2(uy, ux);
+      for (let d = 0; d < len; d += 4) {
+        const step = Math.min(4, len - d), m = [a[0] + ux * (d + step / 2), a[1] + uy * (d + step / 2)];
+        if (!inView(m)) continue;
+        since += step; sinceMail += step; sinceStop += step;
+        for (const side of [1, -1]) {
+          const c = [m[0] - uy * h * side, m[1] + ux * h * side];
+          if (inOtherStreet(c, id) || !open(c)) continue;
+          curb.push([step + 0.05, 0.3, 0.16, c[0], c[1], 0, '#d9d5cc', yaw]); curbCount++;
+          const walk = [m[0] - uy * (h + 1.3) * side, m[1] + ux * (h + 1.3) * side];
+          if (side === 1 && since > 90 && open(walk)) { hydrants.push({ at: walk, yaw }); since = 0; }
+          if (side === -1 && sinceMail > 260 && open(walk)) { mailboxes.push({ at: walk, yaw: yaw + Math.PI / 2 * side }); sinceMail = 0; }
+          if ((l.main || !mains.length) && side === 1 && sinceStop > (mains.length ? 320 : 420) && open([m[0] - uy * (h + 3) * side, m[1] + ux * (h + 3) * side])) {
+            shelters.push({ at: [m[0] - uy * (h + 2.6) * side, m[1] + ux * (h + 2.6) * side], yaw }); sinceStop = 0;
+          }
+        }
+      }
+    }
+  });
+  if (curb.length) { const mesh = new THREE.Mesh(blockGeometry(curb), withLook(new THREE.MeshBasicMaterial({ vertexColors: true }))); mesh.receiveShadow = true; group.add(mesh); }
+  // Benches every ~45 m along campus walkways, 1.8 m to one side, facing the path; a bin by every other one and a
+  // bike rack by every fourth.
+  const benches = [], bins = [], racks = [], nodes = pack.walkways?.nodes || [];
+  let carry = 0, n = 0;
+  for (const [ia, ib] of pack.walkways?.edges || []) {
+    const pa = toLocal(nodes[ia]), pb = toLocal(nodes[ib]), len = Math.hypot(pb[0] - pa[0], pb[1] - pa[1]);
+    if (len < 1) continue;
+    const ux = (pb[0] - pa[0]) / len, uy = (pb[1] - pa[1]) / len;
+    for (let d = 45 - carry; d < len && benches.length < 400; d += 45) {
+      const p = [pa[0] + ux * d, pa[1] + uy * d], side = n % 2 ? 1 : -1, at = [p[0] - uy * 1.8 * side, p[1] + ux * 1.8 * side];
+      if (!inView(at) || !open(at) || inOtherStreet(at, -1)) continue;
+      const yaw = Math.atan2(uy, ux) + (side > 0 ? Math.PI : 0);
+      benches.push({ at, yaw }); n++;
+      const along = [at[0] + ux * 1.6, at[1] + uy * 1.6], further = [at[0] - ux * 2.4, at[1] - uy * 2.4];
+      if (n % 2 && open(along)) bins.push({ at: along, yaw });
+      if (n % 4 === 0 && open(further)) racks.push({ at: [further[0] - ux * 1.2, further[1] - uy * 1.2], yaw: yaw + Math.PI / 2 });
+    }
+    carry = (carry + len) % 45;
+  }
+  // Shrubs along building walls (every ~7 m, 1.3 m out, on open ground away from streets), in two sizes and greens.
+  const shrubs = [], shrubsBig = [], hash = (x, y) => { const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return v - Math.floor(v); };
+  for (const b of pack.buildings) {
+    if (b.flat || shrubs.length + shrubsBig.length > 2600) continue;
+    for (const polygon of b.outline || []) {
+      const ring = (polygon[0] || []).map(toLocal);
+      if (ring.length < 4 || !inView(ring[0])) continue;
+      const area = ring.reduce((sum, p, i) => sum + p[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * p[1], 0) / 2;
+      const turn = area > 0 ? 1 : -1;   // outward normal side for either winding
+      for (let i = 1; i < ring.length; i++) {
+        const a = ring[i - 1], c = ring[i], len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+        if (len < 4) continue;
+        const ux = (c[0] - a[0]) / len, uy = (c[1] - a[1]) / len, nx = uy * turn, ny = -ux * turn;
+        for (let d = 2.5; d < len - 2; d += 7) {
+          const at = [a[0] + ux * d + nx * 1.3, a[1] + uy * d + ny * 1.3], r = hash(at[0], at[1]);
+          if (r < 0.25 || !open(at) || inOtherStreet(at, -1)) continue;
+          (r > 0.8 ? shrubsBig : shrubs).push({ at, yaw: Math.atan2(uy, ux), tone: r });
+        }
+      }
+    }
+  }
+  // Picnic tables on lawns: about one per 900 m², at most 3 a lawn, at least 6 m inside it.
+  const tables = [];
+  for (const green of pack.greens || []) {
+    if (green.kind !== 'lawn' || tables.length > 300) continue;
+    const ring = (green.outline[0] || []).map(toLocal);
+    if (ring.length < 4 || !inView(ring[0])) continue;
+    const xs = ring.map(p => p[0]), ys = ring.map(p => p[1]);
+    const area = Math.abs(ring.reduce((sum, p, i) => sum + p[0] * ring[(i + 1) % ring.length][1] - ring[(i + 1) % ring.length][0] * p[1], 0) / 2);
+    let want = Math.min(3, Math.floor(area / 900));
+    for (let tries = 0; want > 0 && tries < 30; tries++) {
+      const at = [Math.min(...xs) + hash(tries, area) * (Math.max(...xs) - Math.min(...xs)), Math.min(...ys) + hash(area, tries) * (Math.max(...ys) - Math.min(...ys))];
+      const ll = [ORIGIN[0] + at[0] / M_LON, ORIGIN[1] + at[1] / M_LAT];
+      if (!inRing(green.outline[0], ll) || !open(at) || inOtherStreet(at, -1)) continue;
+      if (![[6, 0], [-6, 0], [0, 6], [0, -6]].every(([dx, dy]) => inRing(green.outline[0], [ll[0] + dx / M_LON, ll[1] + dy / M_LAT]))) continue;
+      if (tables.some(t => Math.hypot(t.at[0] - at[0], t.at[1] - at[1]) < 12)) continue;
+      tables.push({ at, yaw: hash(at[1], at[0]) * Math.PI }); want--;
+    }
+  }
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 0, 1), ONE = new THREE.Vector3(1, 1, 1);
+  const place = (parts, list) => {
+    if (!list.length) return;
+    const mesh = new THREE.InstancedMesh(blockGeometry(parts), withLook(new THREE.MeshBasicMaterial({ vertexColors: true })), list.length);
+    list.forEach((it, i) => mesh.setMatrixAt(i, M.compose(new THREE.Vector3(it.at[0], it.at[1], 0), Q.setFromAxisAngle(UP, it.yaw), ONE)));
+    mesh.castShadow = true; mesh.frustumCulled = false;
+    group.add(mesh);
+  };
+  place([[0.34, 0.34, 0.12, 0, 0, 0, '#d63a2f'], [0.26, 0.26, 0.5, 0, 0, 0.12, '#e8453a'], [0.32, 0.32, 0.1, 0, 0, 0.62, '#f2c230'],
+    [0.5, 0.12, 0.12, 0, 0, 0.4, '#e8453a'], [0.16, 0.16, 0.12, 0, 0, 0.72, '#e8453a']], hydrants);
+  place([[0.5, 0.42, 1.05, 0, 0, 0, '#d7262f'], [0.54, 0.46, 0.1, 0, 0, 1.05, '#b81e26'], [0.36, 0.06, 0.05, 0, 0.21, 0.85, '#2a2a2a'],
+    [0.3, 0.06, 0.16, 0, 0.21, 0.55, '#ffffff']], mailboxes);
+  place([[3.6, 0.08, 2.3, 0, -0.75, 0, '#bfe3f2'], [0.08, 1.5, 2.3, -1.8, 0, 0, '#bfe3f2'], [0.08, 1.5, 2.3, 1.8, 0, 0, '#bfe3f2'],
+    [3.8, 1.8, 0.12, 0, 0, 2.3, '#3b4252'], [3.0, 0.4, 0.08, 0, -0.45, 0.45, '#8a6a46'], [0.12, 0.12, 2.6, 2.2, 0.6, 0, '#5b616b'],
+    [0.6, 0.06, 0.4, 2.2, 0.62, 2.3, '#2f6bff']], shelters);
+  place([[1.6, 0.45, 0.07, 0, 0, 0.42, '#a8774a'], [1.6, 0.07, 0.4, 0, -0.2, 0.48, '#a8774a'], [0.07, 0.4, 0.42, -0.7, 0, 0, '#3a3d44'],
+    [0.07, 0.4, 0.42, 0.7, 0, 0, '#3a3d44']], benches);
+  place([[0.5, 0.5, 0.85, 0, 0, 0, '#2f7d4f'], [0.54, 0.54, 0.08, 0, 0, 0.85, '#25633f']], bins);
+  place([[1.8, 0.06, 0.06, 0, 0, 0.75, '#9aa3ad'], ...[-0.8, -0.27, 0.27, 0.8].flatMap(x => [[0.06, 0.06, 0.75, x, -0.3, 0, '#9aa3ad'],
+    [0.06, 0.6, 0.06, x, 0, 0.72, '#9aa3ad'], [0.06, 0.06, 0.75, x, 0.3, 0, '#9aa3ad']])], racks);
+  place([[1.3, 1.0, 0.75, 0, 0, 0, '#4f8f3a'], [0.9, 0.7, 0.3, 0.1, 0.05, 0.75, '#5fa646']], shrubs);
+  place([[1.8, 1.4, 1.1, 0, 0, 0, '#3f7d34'], [1.3, 1.0, 0.45, -0.1, 0, 1.1, '#4f9a3e'], [0.3, 0.3, 0.2, 0.5, 0.3, 1.15, '#f06aa0']], shrubsBig);
+  place([[1.9, 0.8, 0.08, 0, 0, 0.74, '#b8834f'], [1.9, 0.3, 0.06, 0, 0.7, 0.44, '#a8774a'], [1.9, 0.3, 0.06, 0, -0.7, 0.44, '#a8774a'],
+    ...[-0.75, 0.75].flatMap(x => [[0.08, 1.7, 0.08, x, 0, 0.36, '#7a5634'], [0.08, 0.08, 0.74, x, 0, 0, '#7a5634']])], tables);
   return group;
 }
 /** Cycles the lights: green 9 s, yellow 3 s, red 12 s; the cross street runs the other half of the cycle. */
@@ -4358,7 +4498,7 @@ const pitchFor = zoom => 50 + (zoom - ZOOM_MIN) * 4;
 // A slot plays sounds/<id>.mp3 if it exists and stays silent if not, so the game works with any, all or none of them.
 // Volumes live here so the mix can be tuned in one place.
 const SOUNDS = {
-  'ui-click': 0.35, 'ui-select': 0.45, 'picker-open': 0.5, 'campus-fly': 0.6, 'round-start': 0.7,
+  'ui-click': 0.35, 'ui-hover': 0.15, 'ui-select': 0.45, 'picker-open': 0.5, 'campus-fly': 0.6, 'round-start': 0.7,
   'pin-drop': 0.55, 'walk': 0.45, 'arrive': 0.5, 'blocked': 0.45, 'map-open': 0.45, 'map-close': 0.4,
   'check-hot': 0.75, 'check-warm': 0.7, 'check-cool': 0.7, 'check-cold': 0.7, 'trend-warmer': 0.55, 'trend-colder': 0.55,
   'direction': 0.55, 'last-check': 0.6, 'final-search-armed': 0.6, 'zone-found': 0.9, 'hint-flip': 0.55,
@@ -4437,6 +4577,15 @@ addEventListener('keydown', () => audioContext(), { once: true });
 document.addEventListener('click', e => {
   const b = e.target.closest('button');
   if (b) sound(b.dataset.sfx === undefined ? 'ui-click' : b.dataset.sfx || 'ui-select');
+}, true);
+// Hover: a very quiet tick when the pointer moves onto an enabled button (mouse only; touch has no hover).
+let hovered = null;
+document.addEventListener('pointerover', e => {
+  if (e.pointerType !== 'mouse') return;
+  const b = e.target.closest('button, .hintcard, #compass.radarOn');
+  if (b === hovered) return;
+  hovered = b;
+  if (b && !b.disabled) sound('ui-hover');
 }, true);
 
 // ---------- feel: short effects on every action (presentation only; skipped for reduced motion) ----------
@@ -5180,6 +5329,7 @@ function showBadges(earned) {
   // Feats show every time they're earned; one-time milestones only when new. Share uses the same list.
   const shown = earned.filter(a => !(ACHIEVEMENTS.find(x => x.id === a.id)?.once && seen[a.id]));
   game.shownBadges = shown;
+  let fresh = 0;
   shown.forEach((a, i) => {
     const el = badgeElement(a);
     el.style.animationDelay = (600 + i * 250) + 'ms';
@@ -5187,7 +5337,7 @@ function showBadges(earned) {
     el.addEventListener('click', showAchievements);
     if (!seen[a.id]) {
       const tag = document.createElement('em'); tag.textContent = 'NEW'; el.append(tag);
-      setTimeout(() => sound('achievement'), 600 + i * 250);   // as the badge appears
+      if (!fresh++) setTimeout(() => sound('achievement'), 600 + i * 250);   // once, as the first new badge appears (it's 5 s long)
       seen[a.id] = game.date || new Date().toISOString().slice(0, 10);
     }
     box.append(el);
@@ -5546,7 +5696,32 @@ const LocalRules = (() => {
     const b = pickClue(zone, candidates.filter(o => usableFormerName(o) || o.architect || o.built != null)) || pickClue(zone, candidates);
     return b ? describeClue(b) : null;
   }
-  const playerInZone = (z, p) => distOf(z.centre, p) <= z.radius + PLAYER_RADIUS;
+  // In the zone: within a check's reach of the circle, or within BUILDING_REACH of a zone building's walls (big
+  // buildings reach past the circle's edge). Mirrors Expedition.reachesZone and CampusMap.isNear.
+  const BUILDING_REACH = 5, zoneShapes = new WeakMap();
+  const zoneShape = z => {
+    if (zoneShapes.has(z)) return zoneShapes.get(z);
+    const rings = zoneBuildings(z).filter(b => !b.flat && !(b.minHeight >= RAISED))
+      .flatMap(b => (b.outline || []).map(polygon => polygon[0]).filter(r => r && r.length >= 3));
+    // How far from the centre the zone reaches anywhere: a never-too-long estimate for route searches.
+    const reach = Math.max(z.radius + PLAYER_RADIUS, ...rings.flat().map(v => distOf(z.centre, v) + BUILDING_REACH));
+    const shape = { rings, reach };
+    zoneShapes.set(z, shape);
+    return shape;
+  };
+  const besideRing = (ring, p) => {
+    if (inRing(ring, p)) return true;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i], b = ring[(i + 1) % ring.length];
+      const ax = (a[0] - p[0]) * M_LON, ay = (a[1] - p[1]) * M_LAT, bx = (b[0] - p[0]) * M_LON, by = (b[1] - p[1]) * M_LAT;
+      const len = (bx - ax) ** 2 + (by - ay) ** 2, t = len ? Math.max(0, Math.min(1, -(ax * (bx - ax) + ay * (by - ay)) / len)) : 0;
+      if (Math.hypot(ax + (bx - ax) * t, ay + (by - ay) * t) <= BUILDING_REACH) return true;
+    }
+    return false;
+  };
+  const playerInZone = (z, p) => distOf(z.centre, p) <= z.radius + PLAYER_RADIUS
+    || (distOf(z.centre, p) <= zoneShape(z).reach && zoneShape(z).rings.some(r => besideRing(r, p)));
+  const zoneGap = (z, p) => Math.max(0, distOf(p, z.centre) - zoneShape(z).reach);   // route-search estimate
   const zoneBuildings = z => pack.buildings.filter(b => inZone(z, b.center));
 
   /** Start spots: footpath points on open ground, which are outdoors and well connected. */
@@ -5638,7 +5813,7 @@ const LocalRules = (() => {
     const target = pack.landmarks.find(l => l.id === puzzle.landmark), building = buildings.get(target.building);
     const zone = { centre: puzzle.zone, radius: puzzle.radius || RADIUS }, startPoint = nearestOpen(puzzle.start, 8);
     const route = startPoint && shortestRoute(startPoint, p => playerInZone(zone, p),
-      p => Math.max(0, distOf(p, zone.centre) - zone.radius - PLAYER_RADIUS), 600000);
+      p => zoneGap(zone, p), 600000);
     if (!route) return fail('Could not set up the daily puzzle.');
     store.set('claimed:' + dailyKey(), '1');
     return begin(target, building, zone, startPoint, route, 'daily', date, 'normal');
@@ -5649,7 +5824,7 @@ const LocalRules = (() => {
     const target = pack.landmarks.find(l => l.id === given.target), building = target && buildings.get(target.building);
     const zone = { centre: given.zone, radius: given.radius || RADIUS }, startPoint = nearestOpen(given.start, 8);
     const route = building && startPoint && shortestRoute(startPoint, p => playerInZone(zone, p),
-      p => Math.max(0, distOf(p, zone.centre) - zone.radius - PLAYER_RADIUS), 300000);
+      p => zoneGap(zone, p), 300000);
     if (!route) return fail('Could not set up a practice round. Please retry.');
     return begin(target, building, zone, startPoint, route, 'practice', null);
   }
@@ -5728,7 +5903,7 @@ const LocalRules = (() => {
       const starts = onCampus(ring);
       const startPoint = starts[Math.floor(Math.random() * starts.length)];
       const route = shortestRoute(startPoint, p => playerInZone(zone, p),
-        p => Math.max(0, distOf(p, zone.centre) - zone.radius - PLAYER_RADIUS), 300000);
+        p => zoneGap(zone, p), 300000);
       if (!route) continue;
       return begin(target, building, zone, startPoint, route, practising ? 'practice' : 'unlimited', null, difficulty);
     }
@@ -6020,8 +6195,9 @@ const LocalRules = (() => {
     /** Debug only: the shortest route from where you stand into the zone. */
     /** Debug only: the hidden zone and target, to verify the daily matches the Java app. */
     debugInfo: () => DEBUG && round ? { zone: round.zone, target: round.target.name } : null,
+    debugInZone: p => DEBUG && round ? playerInZone(round.zone, p) : null,   // the zone rule at a spot (tests)
     debugRoute: () => DEBUG && round ? shortestRoute(round.pos, p => playerInZone(round.zone, p),
-      p => Math.max(0, distOf(p, round.zone.centre) - round.zone.radius - PLAYER_RADIUS))?.points || [] : [],
+      p => zoneGap(round.zone, p))?.points || [] : [],
     async handle(action, body) {
       if (action === 'difficulties') return ok({ type: 'difficulties', difficulties: Object.entries(PRESETS).map(([name, settings]) => ({
         name, checks: settings.checks, zoneRadius: settings.zoneRadius,
