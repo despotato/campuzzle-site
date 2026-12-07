@@ -1789,6 +1789,9 @@ function addGable(g, roofs, tile, roofTint, walls, wallTint) {
  */
 function buildingsToDraw() {
   const replaced = new Set(pack.partsReplace || []), solid = pack.buildings.filter(b => !b.flat);
+  // A slender stone tower is drawn whole (towerShape), never from its 3D parts: mapped tower parts are slivers of
+  // buttress and stop short of the top (Soldiers' Tower: 13 parts, the highest 36 m of 43.6 m).
+  const towers = new Set(pack.buildings.filter(b => replaced.has(b.id) && towerShape(b, facadeFor(b))).map(b => b.id));
   const boxes = solid.map(b => {
     let w = Infinity, e = -Infinity, so = Infinity, n = -Infinity;
     for (const [lon, lat] of b.outline.flatMap(poly => poly[0])) {
@@ -1805,10 +1808,10 @@ function buildingsToDraw() {
     }
     return null;
   };
-  const list = pack.buildings.filter(b => !replaced.has(b.id));
+  const list = pack.buildings.filter(b => !replaced.has(b.id) || towers.has(b.id));
   (pack.parts || []).forEach((p, i) => {
     const host = hostOf(p);
-    if (!host) return;
+    if (!host || towers.has(host.id)) return;
     list.push({ ...p, id: 100000 + i, part: true, host: host.id, tintId: host.id, name: host.name, built: host.built,
       formerName: host.formerName, category: host.category, material: host.material,
       wallMaterial: p.wallMaterial ?? host.wallMaterial, roofMaterial: p.roofMaterial ?? host.roofMaterial,
@@ -2085,6 +2088,64 @@ function addRooftop(b, style, top, out) {
   }
 }
 
+/**
+ * A slender stone tower (a bell or memorial tower like Soldiers' Tower): mapped outlines trace every buttress, which
+ * drawn 40 m tall makes a ragged column. It's drawn as a clean shaft instead (the outline's best-fitting rectangle,
+ * shrunk to the outline's own area) with a crown: belfry openings, battlements and corner pinnacles. Drawing only.
+ */
+function towerShape(b, style) {
+  if (b.height < 25 || !['gothic', 'stone', 'sandstone'].includes(style) || (b.roofShape && b.roofShape !== 'flat')
+    || b.outline.length !== 1 || b.part) return null;
+  const area = footprintArea(b);
+  if (area > 250) return null;
+  const ring = b.outline[0][0].map(toLocal).slice(0, -1);
+  let best = null;
+  for (let i = 0; i < ring.length; i++) {   // the bounding rectangle along each edge's direction: keep the smallest
+    const p = ring[i], q = ring[(i + 1) % ring.length], angle = Math.atan2(q[1] - p[1], q[0] - p[0]);
+    const ux = Math.cos(angle), uy = Math.sin(angle);
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const [x, y] of ring) {
+      const u = x * ux + y * uy, v = -x * uy + y * ux;
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+    if (!best || (u1 - u0) * (v1 - v0) < best.w * best.d) best = { angle, w: u1 - u0, d: v1 - v0, cu: (u0 + u1) / 2, cv: (v0 + v1) / 2 };
+  }
+  const k = Math.sqrt(area / (best.w * best.d)), ux = Math.cos(best.angle), uy = Math.sin(best.angle);
+  const w = best.w * k, d = best.d * k, cx = best.cu * ux - best.cv * uy, cy = best.cu * uy + best.cv * ux;
+  const corner = (su, sv) => { const u = su * w / 2, v = sv * d / 2; return [cx + u * ux - v * uy, cy + u * uy + v * ux]; };
+  const back = ([x, y]) => [x / M_LON + ORIGIN[0], y / M_LAT + ORIGIN[1]];
+  const outline = [[[corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1), corner(-1, -1)].map(back)]];
+  return { outline, w, d, cx, cy, angle: best.angle };
+}
+function addTowerCrown(tower, style, top, out) {
+  const { w, d, cx, cy, angle } = tower, [stone, dark, light] = FACADE_PALETTE[style];
+  const place = (g, x, y) => { g.rotateZ(angle); g.translate(cx + x * Math.cos(angle) - y * Math.sin(angle), cy + x * Math.sin(angle) + y * Math.cos(angle), 0); out.push(g); };
+  // Belfry: two tall louvred openings near the top of each face.
+  for (const [nx, ny, len] of [[0, -1, w], [0, 1, w], [-1, 0, d], [1, 0, d]]) {
+    for (const s of [-1, 1]) {
+      const along = s * len / 4, horizontal = ny !== 0;
+      const x = horizontal ? along : nx * (w / 2 + 0.03), y = horizontal ? ny * (d / 2 + 0.03) : along;
+      place(shadedBox(horizontal ? Math.min(1.4, len / 4) : 0.08, horizontal ? 0.08 : Math.min(1.4, len / 4), 6, x, y, top - 9, '#2a2622'), 0, 0);
+    }
+  }
+  // Battlements along the top edge, and a pinnacle on each corner.
+  for (const [len, nx, ny] of [[w, 0, -1], [w, 0, 1], [d, -1, 0], [d, 1, 0]]) {
+    const count = Math.max(2, Math.round(len / 1.6));
+    for (let i = 0; i < count; i++) {
+      const along = -len / 2 + (i + 0.5) * len / count, horizontal = ny !== 0;
+      if (i % 2) continue;
+      place(shadedBox(horizontal ? len / count : 0.5, horizontal ? 0.5 : len / count, 1.1,
+        horizontal ? along : nx * (w / 2 - 0.25), horizontal ? ny * (d / 2 - 0.25) : along, top, light), 0, 0);
+    }
+  }
+  for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const x = su * (w / 2 - 0.4), y = sv * (d / 2 - 0.4);
+    place(shadedBox(1.1, 1.1, 3.2, x, y, top, stone), 0, 0);
+    place(shadedBox(0.6, 0.6, 1.6, x, y, top + 3.2, light), 0, 0);
+    place(shadedBox(0.25, 0.25, 0.8, x, y, top + 4.8, dark), 0, 0);
+  }
+}
+
 const scene3d = { ranges: new Map(), geometries: {}, roofGeometries: {} };
 let ORIGIN = [-79.3955, 43.6629];
 const toLocal = ([lon, lat]) => [(lon - ORIGIN[0]) * M_LON, (lat - ORIGIN[1]) * M_LAT];
@@ -2161,11 +2222,13 @@ function buildMeshes() {
     // Flat roofs on anything bigger than a shed have a parapet (taller on towers); skybridges don't.
     const parapet = !gable && !shaped && base < RAISED && top - base >= 5 ? (top > 30 ? 1.2 : 0.9) : 0;
     if (parapet) addRooftop(b, m, top, rooftop);
+    const tower = towerShape(b, m);
+    if (tower) addTowerCrown(tower, m, top, rooftop);
     // No two buildings quite alike: a slight brightness and warm/cool drift, or OSM's own colour when mapped.
     const jitter = b.facade && b.wallColour ? exactTint(m, b.wallColour) : buildingTint(b, b.wallColour);
     const roofJitter = buildingTint(b, b.roofColour);
     const w = walls[m], wallStart = w.pos.length / 3, roofStart = roofs.pos.length / 3;
-    for (const polygon of b.outline) {
+    for (const polygon of tower ? tower.outline : b.outline) {
       polygon.forEach((ring, ringIndex) => {
         const pts = ring.map(toLocal);
         let area = 0;
@@ -2537,16 +2600,21 @@ function buildSky() {
       sky.userData.stars.renderOrder = -21;
     }
   }
-  // Blocky clouds on a ring well out from the view, so they frame the horizon and never cover the campus from above.
-  const cloudCount = Math.round(6 + 26 * (WEATHER?.live ? Math.max(grey, covered ? 0.8 : 0) : 0.3));
+  // Blocky clouds in the low band of sky that shows, all the way round. They're placed by direction from the eye
+  // (like the stars) and travel with it, so they look the same at every zoom: never something the camera rises past.
+  const cover = WEATHER?.live ? Math.max(grey, covered ? 0.85 : 0) : 0.35;
+  const cloudCount = Math.round(22 + 46 * cover);
   const parts = [], rand = (i, s) => { const h = Math.sin(i * 91.17 + s * 47.53) * 24634.6345; return h - Math.floor(h); };
   for (let i = 0; i < cloudCount; i++) {
-    const az = rand(i, 1) * Math.PI * 2, dist = 2000 + rand(i, 2) * 700, cx = Math.cos(az) * dist, cy = Math.sin(az) * dist;
-    const z = 140 + rand(i, 3) * 300, puffs = 3 + Math.floor(rand(i, 4) * 4);
+    const az = (i + rand(i, 1) * 0.9) / cloudCount * Math.PI * 2, el = (0.8 + 12 * rand(i, 2) ** 1.4) * Math.PI / 180;
+    const R = 2000 + rand(i, 3) * 300, cx = Math.cos(az) * R * Math.cos(el), cy = Math.sin(az) * R * Math.cos(el), z = R * Math.sin(el);
+    const tx = -Math.sin(az), ty = Math.cos(az), puffs = 3 + Math.floor(rand(i, 4) * 4), size = 0.8 + rand(i, 11) * 0.7;
     for (let p = 0; p < puffs; p++) {
-      const w = 110 + rand(i * 7 + p, 5) * 140, d = 70 + rand(i * 7 + p, 6) * 80, h = 30 + rand(i * 7 + p, 7) * 40;
+      const w = (120 + rand(i * 7 + p, 5) * 150) * size, d = (60 + rand(i * 7 + p, 6) * 60) * size, h = (28 + rand(i * 7 + p, 7) * 36) * size;
       const box = new THREE.BoxGeometry(w, d, h).toNonIndexed();
-      box.translate(cx + (p - puffs / 2) * 90 + rand(i, p + 8) * 40, cy + rand(i, p + 9) * 60, z + rand(i, p + 10) * 30);
+      box.rotateZ(az + Math.PI / 2);   // long side across the line of sight
+      const along = ((p - (puffs - 1) / 2) * 95 + rand(i, p + 8) * 40) * size;
+      box.translate(cx + tx * along, cy + ty * along, z + (rand(i, p + 10) - 0.3) * 26 * size);
       const n = box.attributes.normal.array, colours = [];
       for (let v = 0; v < n.length; v += 3) { const l = n[v + 2] > 0.5 ? 1 : n[v + 2] < -0.5 ? 0.78 : 0.9; colours.push(l, l, l); }
       box.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
@@ -2567,7 +2635,9 @@ function updateSky(sky, eye, seconds) {
   if (disc) disc.position.set(eye.x + dir.x * 2400, eye.y + dir.y * 2400, dir.z * 2400);
   if (stars) { stars.position.set(eye.x, eye.y, 0); stars.scale.setScalar(2400); }
   const wind = WEATHER?.wind || [3, 0.5];
-  clouds.position.set(eye.x + ((wind[0] * seconds * 0.6) % 600), eye.y + ((wind[1] * seconds * 0.6) % 600), 0);
+  // Centred on the eye (height too); drifting round the sky with the wind, smoothly (no wrap-around jump).
+  clouds.position.set(eye.x, eye.y, eye.z);
+  clouds.rotation.z = (wind[0] >= 0 ? 1 : -1) * seconds * 0.0004 * Math.min(4, 0.5 + Math.hypot(wind[0], wind[1]) / 3);
 }
 
 /** Trees sway in the wind: the crown leans, more at the top, each tree on its own beat. */
@@ -2658,9 +2728,27 @@ function vehicleGeometry(type, livery) {
       part(2.0, 0.12, 0.7, 0, 2.6, 1.6, glass), part(1.4, 0.3, 0.2, 0, 1.8, 2.6, '#ff3030'), ...wheels(2.2, 6, [-1.9, 1.9])],
     plow: () => [part(2.5, 8, 2.0, 0, 0, 0.5, '#e8792a'), part(2.4, 2.3, 1.2, 0, 2.6, 2.5, '#e8792a'), part(3.4, 0.4, 1.1, 0, 4.4, 0.2, '#f1c40f'),
       part(2.2, 0.15, 0.6, 0, 3.78, 2.9, glass), part(1.3, 0.3, 0.2, 0, 2.6, 3.7, '#ffae00'), ...wheels(2.5, 8, [-2.5, 2.4])],
-    bike: () => [part(0.08, 1.7, 0.08, 0, 0, 0.55, '#2a2a2a'), part(0.12, 0.6, 0.6, 0, 0.6, 0, '#1a1a1e'), part(0.12, 0.6, 0.6, 0, -0.6, 0, '#1a1a1e'),
-      part(0.45, 0.35, 0.65, 0, -0.1, 0.95, '#ffffff'), part(0.3, 0.3, 0.3, 0, -0.05, 1.6, '#e0b38a'), part(0.34, 0.34, 0.14, 0, -0.05, 1.88, '#2b2b2b'),
-      part(0.16, 0.5, 0.18, 0, 0.3, 1.25, '#ffffff')],
+    // A rider on a bike: thin wheels, a frame, bars; legs on the pedals, arms to the bars, a face and a helmet. The
+    // shirt (a) and frame (b) colours are baked in (instance tint would dye the face and wheels too).
+    bike: () => {
+      const tyre = '#1d1d21', skin = '#e0b38a', legs = '#3a4256';
+      // A wheel: an open rim of eight short tyre pieces round a hub (a solid block reads as a black square).
+      const wheel = y => [...Array(8)].map((_, i) => {
+        const t = i / 8 * Math.PI * 2, cy = y + Math.cos(t) * 0.3, cz = 0.33 + Math.sin(t) * 0.3 - 0.06;
+        return part(0.06, i % 4 === 0 ? 0.08 : 0.25, i % 4 === 2 ? 0.08 : 0.25, 0, cy, Math.max(0, cz), tyre);
+      }).concat([part(0.07, 0.08, 0.08, 0, y, 0.29, '#8a8d92'), part(0.02, 0.56, 0.02, 0, y, 0.32, '#b8bcc2'), part(0.02, 0.02, 0.56, 0, y, 0.05, '#b8bcc2')]);
+      return [...wheel(0.52), ...wheel(-0.52),
+        part(0.05, 0.82, 0.06, 0, 0, 0.62, b), part(0.05, 0.5, 0.06, 0, 0.12, 0.38, b), part(0.05, 0.06, 0.42, 0, -0.22, 0.36, b),
+        part(0.05, 0.06, 0.45, 0, 0.46, 0.33, b), part(0.5, 0.06, 0.05, 0, 0.44, 0.98, '#2a2a2a'), part(0.05, 0.06, 0.2, 0, 0.44, 0.78, '#2a2a2a'),
+        part(0.14, 0.24, 0.06, 0, -0.24, 0.8, '#222222'),
+        part(0.12, 0.14, 0.5, -0.1, -0.08, 0.3, legs), part(0.12, 0.14, 0.42, 0.1, 0.06, 0.42, legs),
+        part(0.1, 0.18, 0.06, -0.1, -0.04, 0.24, '#2b2b2b'), part(0.1, 0.18, 0.06, 0.1, 0.1, 0.36, '#2b2b2b'),
+        part(0.3, 0.3, 0.16, 0, -0.18, 0.84, legs),
+        part(0.36, 0.3, 0.5, 0, -0.06, 0.98, a), part(0.34, 0.26, 0.16, 0, 0.06, 1.42, a),
+        part(0.09, 0.42, 0.09, -0.2, 0.22, 1.2, a), part(0.09, 0.42, 0.09, 0.2, 0.22, 1.2, a),
+        part(0.08, 0.08, 0.08, -0.22, 0.42, 1.0, skin), part(0.08, 0.08, 0.08, 0.22, 0.42, 1.0, skin),
+        part(0.24, 0.24, 0.26, 0, 0.1, 1.56, skin), part(0.28, 0.32, 0.12, 0, 0.08, 1.8, b)];
+    },
   };
   return mergeGeometries(models[type]());
 }
@@ -2745,7 +2833,7 @@ function buildTraffic() {
   const routes = kind => lines[kind].map(l => ({ ...l, cum: lengthOf(l.pts) })).map(l => ({ ...l, len: l.cum[l.cum.length - 1] })).filter(l => l.len > 60);
   const roads = [...routes('car'), ...routes('bus')], mains = routes('bus'), trams = routes('tram'), paths = routes('bike');
   const fleets = [], add = (type, colour, list, count, speed, lane, livery) => {
-    if (!list.length || count < 1) return;
+    if (!list.length || count < 0.5) return;
     const riders = [];
     const totalLen = list.reduce((n, l) => n + l.len, 0);
     for (let i = 0; i < count; i++) {
@@ -2761,7 +2849,7 @@ function buildTraffic() {
     riders.forEach((r, i) => mesh.setColorAt(i, tint.set(r.colour)));
     mesh.castShadow = true; mesh.frustumCulled = false;
     layer.scene.add(mesh);
-    fleets.push({ mesh, riders });
+    fleets.push({ mesh, riders, type });
   };
   const roadLen = roads.reduce((n, l) => n + l.len, 0), snowy = SEASON.snow;
   add('car', 'car', roads, Math.min(140, roadLen / 45) * budget, 9, 1.8);
@@ -2773,7 +2861,13 @@ function buildTraffic() {
   }
   if (snowy) add('plow', '#ffffff', mains.length ? mains : roads, 2, 6, 2.0);
   const bikeCount = Math.min(40, (paths.reduce((n, l) => n + l.len, 0) / 80 + roadLen / 400) * cfg.bikes) * budget * (snowy ? 0.25 : 1);
-  add('bike', 'shirt', paths.length ? [...paths, ...roads] : roads, bikeCount, 4.5, 3.6);
+  // Bikes ride the cycle paths' own line (and the curb lane on roads), in a few shirt and frame colours.
+  const BIKE_FRAMES = ['#c8323a', '#2c5aa0', '#2f8f5b', '#e0a526', '#e8e8e8'];
+  const pathLen = paths.reduce((n, l) => n + l.len, 0), onPaths = pathLen / Math.max(1, pathLen + roadLen);
+  BIKE_FRAMES.forEach((frame, k) => {
+    add('bike', '#ffffff', paths, bikeCount * onPaths / BIKE_FRAMES.length, 4.5, 0.6, [STUDENT_SHIRTS[k % STUDENT_SHIRTS.length], frame]);
+    add('bike', '#ffffff', roads, bikeCount * (1 - onPaths) / BIKE_FRAMES.length, 4.5, 2.9, [STUDENT_SHIRTS[(k + 2) % STUDENT_SHIRTS.length], frame]);
+  });
   if (layer.furniture) layer.scene.remove(layer.furniture);
   try { layer.scene.add(layer.furniture = buildStreetFurniture(roads, mains)); } catch (error) { console.warn('street furniture', error); }
   if (layer.detail) layer.scene.remove(layer.detail);
@@ -3032,6 +3126,7 @@ function updateTraffic(seconds) {
       q.setFromAxisAngle(up, Math.atan2(-dx, dy));
       const fade = Math.min(1, run / 8, (len - run) / 8);
       m.compose(at.set(a[0] + (b[0] - a[0]) * t + dy * r.lane, a[1] + (b[1] - a[1]) * t - dx * r.lane, 0), q, scale.set(fade, fade, fade));
+      r.x = at.x; r.y = at.y; r.vx = dx * r.speed; r.vy = dy * r.speed; r.fade = fade;   // for world sound
       fleet.mesh.setMatrixAt(i, m);
     });
     fleet.mesh.instanceMatrix.needsUpdate = true;
@@ -3589,6 +3684,7 @@ function buildingLayer() {
       const seconds = performance.now() / 1000;
       updateStudents(seconds);
       updateTraffic(seconds);
+      updateWorldSound(this.traffic);
       updateStreetFurniture(this.furniture, seconds);
       SWAY.time.value = seconds;
       updateConstruction(this.construction, seconds);
@@ -4507,7 +4603,7 @@ function toggleMapView(force) {
   const open = force ?? !game.mapView;
   if (open === game.mapView) return;
   game.mapView = open;
-  sound(open ? 'map-open' : 'map-close');
+  sound(open ? 'map-open' : 'map-close', { fallback: { id: 'campus-fly', volume: open ? 0.55 : 0.45, rate: open ? 1.08 : 1.18 } });
   game.keys = {};
   $('mapTitle').classList.toggle('hidden', !open);
   map.setLayoutProperty('dots', 'visibility', open ? 'visible' : 'none');
@@ -4607,7 +4703,7 @@ const pitchFor = zoom => 50 + (zoom - ZOOM_MIN) * 4;
 // Volumes live here so the mix can be tuned in one place.
 const SOUNDS = {
   'ui-click': 0.35, 'ui-hover': 0.15, 'ui-select': 0.45, 'picker-open': 0.5, 'campus-fly': 0.6, 'round-start': 0.7,
-  'pin-drop': 0.55, 'walk': 0.45, 'arrive': 0.5, 'blocked': 0.45, 'map-open': 0.45, 'map-close': 0.4,
+  'pin-drop': 0.55, 'walk': 0.45, 'arrive': 0.5, 'blocked': 0.45, 'map-open': 0.45, 'map-close': 0.4, 'replay': 0.55,
   'check-hot': 0.75, 'check-warm': 0.7, 'check-cool': 0.7, 'check-cold': 0.7, 'trend-warmer': 0.55, 'trend-colder': 0.55,
   'direction': 0.55, 'last-check': 0.6, 'final-search-armed': 0.6, 'zone-found': 0.9, 'hint-flip': 0.55,
   'guess-wrong': 0.6, 'guess-right': 0.95, 'round-lost': 0.7, 'results': 0.6, 'achievement': 0.75,
@@ -4634,9 +4730,11 @@ function soundBuffer(id) {
   return sounds.buffers.get(id);
 }
 /** Plays a one-shot sound slot (silent if muted, unknown or not made yet). */
-async function sound(id, { volume = 1, rate = 1 } = {}) {
+async function sound(id, { volume = 1, rate = 1, fallback = null } = {}) {
   if (!soundOn() || !(id in SOUNDS)) return;
   const buffer = await soundBuffer(id), ctx = sounds.ctx;
+  // A slot not recorded yet can borrow a recorded one (the map's camera moves use the campus flight's whoosh).
+  if (!buffer && fallback) return sound(fallback.id, { volume: fallback.volume ?? 1, rate: fallback.rate ?? 1 });
   if (!buffer || !ctx) return;
   const source = ctx.createBufferSource(), gain = ctx.createGain();
   source.buffer = buffer; source.playbackRate.value = rate;
@@ -4695,6 +4793,231 @@ document.addEventListener('pointerover', e => {
   hovered = b;
   if (b && !b.disabled) sound('ui-hover');
 }, true);
+
+// ---------- world sound: traffic, bikes and trees, heard from where the mascot stands ----------
+// The nearest sources of each kind each get a looping voice: panned by their direction from the mascot (relative to
+// the camera's heading), quieter with distance, and pitched by how fast they come towards or go away from you
+// (Doppler, exaggerated so it reads at campus speeds). sounds/world-<kind>.mp3 replaces a kind's built-in loop, which
+// is synthesized here so the street is never silent. Presentation only.
+const WORLD = {
+  car: { volume: 0.2, reach: 70, voices: 3, ref: 8 },
+  bus: { volume: 0.28, reach: 90, voices: 2, ref: 10 },
+  tram: { volume: 0.3, reach: 130, voices: 2, ref: 12 },
+  bike: { volume: 0.2, reach: 26, voices: 2, ref: 4 },
+  trees: { volume: 0.16, reach: 35, voices: 1, ref: 6 },
+};
+const WORLD_KIND = { car: 'car', van: 'car', taxi: 'car', police: 'car', ambulance: 'car', firetruck: 'bus', bus: 'bus',
+  plow: 'bus', tram: 'tram', bike: 'bike' };
+const SPEED_OF_SOUND = 343, DOPPLER_BOOST = 4;
+const world = { master: null, voices: new Map(), buffers: new Map(), last: 0, listener: null, velocity: [0, 0],
+  trees: null, treesFor: null, bells: { tram: 0, bike: 0 } };
+const lpA = (hz, rate) => 1 - Math.exp(-2 * Math.PI * hz / rate);
+const noise = () => Math.random() * 2 - 1;
+/** A seamless mono loop: `fill` writes a little past the end, which is crossfaded into the start. */
+function synthLoop(ctx, seconds, fill) {
+  const rate = ctx.sampleRate, n = Math.round(seconds * rate), fade = Math.round(0.3 * rate), raw = new Float32Array(n + fade);
+  fill(raw, rate);
+  const buffer = ctx.createBuffer(1, n, rate), out = buffer.getChannelData(0);
+  out.set(raw.subarray(0, n));
+  for (let i = 0; i < fade; i++) { const t = i / fade; out[i] = raw[i] * t + raw[n + i] * (1 - t); }
+  let peak = 0;
+  for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(out[i]));
+  if (peak) for (let i = 0; i < n; i++) out[i] *= 0.9 / peak;
+  return buffer;
+}
+/** A short decaying noise burst (a wheel joint, a freewheel click) added at sample `at`. */
+function burst(d, at, rate, length, decay, cutoff, gain) {
+  let y = 0;
+  const a = lpA(cutoff, rate);
+  for (let i = 0; i < length * rate && at + i < d.length; i++) { y += a * (noise() - y); d[at + i] += y * gain * Math.exp(-i / (decay * rate)); }
+}
+const WORLD_SYNTH = {
+  // An engine's low buzz with a slow wobble, road rumble and tyre hiss.
+  car: (d, rate) => {
+    let ph = 0, lo = 0, rumble = 0, hiss = 0, hissLo = 0;
+    const a1 = lpA(240, rate), a2 = lpA(120, rate), a3 = lpA(2600, rate), a4 = lpA(700, rate);
+    for (let i = 0; i < d.length; i++) {
+      const t = i / rate, w = noise();
+      ph += (44 + 4 * Math.sin(2 * Math.PI * 0.4 * t)) / rate;
+      lo += a1 * (((ph % 1) * 2 - 1) - lo); rumble += a2 * (w - rumble); hiss += a3 * (w - hiss); hissLo += a4 * (w - hissLo);
+      d[i] = lo * 0.9 + rumble * 2.2 + (hiss - hissLo) * 0.5;
+    }
+  },
+  // A diesel's deeper, rattling idle and a breath of air brakes' hiss.
+  bus: (d, rate) => {
+    let ph = 0, lo = 0, rumble = 0, hiss = 0, hissLo = 0;
+    const a1 = lpA(200, rate), a2 = lpA(90, rate), a3 = lpA(3200, rate), a4 = lpA(1200, rate);
+    for (let i = 0; i < d.length; i++) {
+      const t = i / rate, w = noise();
+      ph += (29 + 2 * Math.sin(2 * Math.PI * 0.3 * t)) / rate;
+      lo += a1 * (((ph % 1) * 2 - 1) * (1 + 0.35 * Math.sin(2 * Math.PI * 11 * t)) - lo); rumble += a2 * (w - rumble);
+      hiss += a3 * (w - hiss); hissLo += a4 * (w - hissLo);
+      d[i] = lo * 1.1 + rumble * 2.6 + (hiss - hissLo) * 0.25;
+    }
+  },
+  // An electric motor's whine over a hum, and the wheels' clack-clack over rail joints.
+  tram: (d, rate) => {
+    let rumble = 0;
+    const a = lpA(140, rate);
+    for (let i = 0; i < d.length; i++) {
+      const t = i / rate;
+      rumble += a * (noise() - rumble);
+      d[i] = Math.sin(2 * Math.PI * 520 * t) * 0.05 + Math.sin(2 * Math.PI * 1040 * t) * 0.02 + Math.sin(2 * Math.PI * 100 * t) * 0.12 + rumble * 2;
+    }
+    for (let k = 0; k * 1.1 < d.length / rate; k++) {
+      burst(d, Math.round(k * 1.1 * rate), rate, 0.08, 0.018, 1400, 0.9);
+      burst(d, Math.round((k * 1.1 + 0.16) * rate), rate, 0.08, 0.018, 1400, 0.8);
+    }
+  },
+  // Tyres on pavement, a chain's whirr, and a freewheel ticking while it coasts.
+  bike: (d, rate) => {
+    let hiss = 0, hissLo = 0;
+    const a3 = lpA(3500, rate), a4 = lpA(900, rate);
+    for (let i = 0; i < d.length; i++) {
+      const t = i / rate, w = noise();
+      hiss += a3 * (w - hiss); hissLo += a4 * (w - hissLo);
+      d[i] = (hiss - hissLo) * (0.5 + 0.2 * Math.sin(2 * Math.PI * 1.5 * t));
+    }
+    const seconds = d.length / rate;
+    for (let t = 1.2; t < seconds - 0.3; t += 1 / 15) if ((t % 3) < 1.4) burst(d, Math.round(t * rate), rate, 0.01, 0.002, 6000, 0.55);
+  },
+  // Leaves: bright noise swelling and fading with the gusts.
+  trees: (d, rate) => {
+    let hi = 0, hiLo = 0, gust = 0;
+    const a1 = lpA(5000, rate), a2 = lpA(1100, rate), a3 = lpA(0.6, rate);
+    for (let i = 0; i < d.length; i++) {
+      const w = noise();
+      hi += a1 * (w - hi); hiLo += a2 * (w - hiLo); gust += a3 * (noise() * 40 - gust);
+      d[i] = (hi - hiLo) * Math.max(0.15, Math.min(1.2, 0.55 + gust));
+    }
+  },
+};
+/** A bell: inharmonic partials with a fast strike and a ringing decay (a streetcar's ding, a bike's ring). */
+function bellBuffer(ctx, hz, strikes, gap) {
+  const rate = ctx.sampleRate, n = Math.round((gap * (strikes - 1) + 1.2) * rate), buffer = ctx.createBuffer(1, n, rate), d = buffer.getChannelData(0);
+  for (let s = 0; s < strikes; s++) {
+    const at = Math.round(s * gap * rate);
+    for (let i = 0; at + i < n; i++) {
+      const t = i / rate, env = Math.exp(-t * 4.5) * Math.min(1, t * 800);
+      d[at + i] += env * (Math.sin(2 * Math.PI * hz * t) + 0.5 * Math.sin(2 * Math.PI * hz * 2.76 * t) + 0.25 * Math.sin(2 * Math.PI * hz * 5.4 * t)) * 0.4;
+    }
+  }
+  return buffer;
+}
+/** A kind's loop: its slot file if there is one, else the synthesized loop. */
+function worldBuffer(kind) {
+  if (!world.buffers.has(kind)) {
+    world.buffers.set(kind, soundBuffer('world-' + kind).then(file => {
+      const ctx = sounds.ctx;
+      return file || (ctx && synthLoop(ctx, kind === 'trees' ? 9 : kind === 'tram' ? 4.4 : 4, WORLD_SYNTH[kind]));
+    }));
+  }
+  return world.buffers.get(kind);
+}
+function worldVoice(kind, i) {
+  const key = kind + i;
+  if (!world.voices.has(key)) {
+    const voice = { kind, source: null, gain: null, pan: null, id: null };
+    world.voices.set(key, voice);
+    worldBuffer(kind).then(buffer => {
+      const ctx = sounds.ctx;
+      if (!buffer || !ctx) return;
+      voice.source = ctx.createBufferSource(); voice.gain = ctx.createGain(); voice.pan = ctx.createStereoPanner();
+      voice.source.buffer = buffer; voice.source.loop = true; voice.gain.gain.value = 0;
+      voice.source.connect(voice.gain).connect(voice.pan).connect(world.master);
+      voice.source.start(0, Math.random() * buffer.duration);
+    });
+  }
+  return world.voices.get(key);
+}
+/** Gain and pan for a source at local [dx, dy] metres from the mascot. */
+function placeVoice(spec, dx, dy, bearing) {
+  const d = Math.hypot(dx, dy), turn = Math.atan2(dx, dy) - bearing;
+  const fadeOut = Math.min(1, Math.max(0, (spec.reach - d) / (spec.reach * 0.3)));
+  const behind = Math.cos(turn) < 0 ? 0.8 : 1;   // a little duller behind you
+  return { gain: spec.volume * spec.ref / (spec.ref + d) * fadeOut * behind, pan: Math.sin(turn) * Math.min(1, d / 3) * 0.85, d };
+}
+function steer(voice, gain, pan, rate) {
+  if (!voice.gain) return;
+  const t = sounds.ctx.currentTime;
+  voice.gain.gain.setTargetAtTime(gain, t, 0.12);
+  voice.pan.pan.setTargetAtTime(pan, t, 0.12);
+  voice.source.playbackRate.setTargetAtTime(rate, t, 0.12);
+}
+function ringBell(kind, dx, dy, bearing) {
+  const ctx = sounds.ctx, spec = WORLD[kind], placed = placeVoice({ ...spec, reach: spec.reach * 1.4 }, dx, dy, bearing);
+  if (placed.gain < 0.01) return;
+  const source = ctx.createBufferSource(), gain = ctx.createGain(), pan = ctx.createStereoPanner();
+  source.buffer = kind === 'tram' ? bellBuffer(ctx, 1180, 2, 0.28) : bellBuffer(ctx, 2900, 3, 0.07);
+  gain.gain.value = placed.gain * (kind === 'tram' ? 1.4 : 1.2); pan.pan.value = placed.pan;
+  source.connect(gain).connect(pan).connect(world.master);
+  source.start();
+}
+/** Called every frame from the 3D layer; does its work about ten times a second. */
+function updateWorldSound(traffic) {
+  const ctx = sounds.ctx, now = performance.now();
+  if (!ctx || now - world.last < 90) return;
+  const dt = Math.min(0.5, (now - world.last) / 1000);
+  world.last = now;
+  if (!world.master) {
+    world.master = ctx.createGain(); world.master.gain.value = 0; world.master.connect(ctx.destination);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) world.master.gain.setTargetAtTime(0, ctx.currentTime, 0.05); });
+  }
+  // Heard during a round and on its results, close enough in (it fades out as you zoom out to the whole campus).
+  const playing = soundOn() && game.pos && ['walk', 'zone', 'hint', 'guess', 'done'].includes(game.phase) && !document.hidden;
+  const zoomIn = Math.min(1, Math.max(0, (map.getZoom() - 15.2) / 1.6));
+  world.master.gain.setTargetAtTime(playing ? zoomIn : 0, ctx.currentTime, 0.3);
+  if (!playing || !zoomIn) return;
+  const [lx, ly] = toLocal(game.pos), bearing = map.getBearing() * Math.PI / 180;
+  if (world.listener) world.velocity = [(lx - world.listener[0]) / dt, (ly - world.listener[1]) / dt];
+  world.listener = [lx, ly];
+  const [lvx, lvy] = world.velocity;
+  // Moving sources: the nearest of each kind keep (or take) a voice.
+  const near = { car: [], bus: [], tram: [], bike: [] };
+  for (const fleet of traffic?.fleets || []) {
+    const kind = WORLD_KIND[fleet.type], spec = WORLD[kind];
+    if (!kind) continue;
+    for (const r of fleet.riders) {
+      if (r.x == null) continue;
+      const dx = r.x - lx, dy = r.y - ly;
+      if (Math.abs(dx) < spec.reach && Math.abs(dy) < spec.reach && Math.hypot(dx, dy) < spec.reach) near[kind].push({ r, dx, dy, d: Math.hypot(dx, dy) });
+    }
+  }
+  for (const [kind, list] of Object.entries(near)) {
+    const spec = WORLD[kind], top = list.sort((a, b) => a.d - b.d).slice(0, spec.voices);
+    const voices = Array.from({ length: spec.voices }, (_, i) => worldVoice(kind, i));
+    const held = new Set(voices.map(v => v.id));
+    const free = voices.filter(v => !top.some(s => s.r === v.id));
+    for (const s of top) if (!held.has(s.r)) { const v = free.shift(); if (v) v.id = s.r; }
+    for (const v of voices) {
+      const s = top.find(x => x.r === v.id);
+      if (!s) { v.id = null; steer(v, 0, 0, 1); continue; }
+      const placed = placeVoice(spec, s.dx, s.dy, bearing);
+      // Doppler: positive radial speed is the source and you drawing apart.
+      const radial = ((s.r.vx - lvx) * s.dx + (s.r.vy - lvy) * s.dy) / Math.max(1, placed.d);
+      steer(v, placed.gain * s.r.fade, placed.pan, Math.min(1.5, Math.max(0.67, SPEED_OF_SOUND / (SPEED_OF_SOUND + DOPPLER_BOOST * radial))));
+    }
+    // Now and then a streetcar dings or a bike rings its bell.
+    if ((kind === 'tram' || kind === 'bike') && top.length && now > world.bells[kind]) {
+      world.bells[kind] = now + (kind === 'tram' ? 9000 : 14000) + Math.random() * 15000;
+      if (Math.random() < 0.7) ringBell(kind, top[0].dx, top[0].dy, bearing);
+    }
+  }
+  // Trees: one rustle, as loud as the trees around you are many and close, coming from where most of them are.
+  if (world.treesFor !== pack.id) { world.trees = (pack.trees || []).map(toLocal); world.treesFor = pack.id; }
+  const spec = WORLD.trees;
+  let weight = 0, side = 0;
+  for (const [tx, ty] of world.trees) {
+    const dx = tx - lx, dy = ty - ly;
+    if (Math.abs(dx) > spec.reach || Math.abs(dy) > spec.reach) continue;
+    const d = Math.hypot(dx, dy);
+    if (d > spec.reach) continue;
+    const w = 1 / (1 + (d / spec.ref) ** 2);
+    weight += w; side += w * Math.sin(Math.atan2(dx, dy) - bearing);
+  }
+  const leaves = SEASON.name === 'winter' ? 0.45 : 1, wind = WEATHER?.windy ? 1.7 : 1;
+  steer(worldVoice('trees', 0), spec.volume * Math.min(1, weight / 2.5) * leaves * wind, weight ? side / weight * 0.7 : 0, 1);
+}
 
 // ---------- feel: short effects on every action (presentation only; skipped for reduced motion) ----------
 const REDUCED_MOTION = matchMedia('(prefers-reduced-motion: reduce)');
@@ -5634,6 +5957,7 @@ async function replay() {
   // Phones: the results sheet would cover the map, so it steps aside until "Back to results".
   $('legendBack').classList.toggle('hidden', !phone);
   if (phone) hide('results');
+  sound('replay', { fallback: { id: 'campus-fly', volume: 0.6 } });   // the camera flies up over the whole route
   await fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
     () => ({ padding: phone ? { top: 70, bottom: 170, left: 40, right: 40 }
       : { top: 70, bottom: 170, left: 70, right: Math.min(430, innerWidth / 2) }, pitch: 0, bearing: 0, duration: 1800 }));
