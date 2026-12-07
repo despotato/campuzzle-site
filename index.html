@@ -4906,7 +4906,8 @@ function stopLoop(id, fade = 0.25) {
   loop.gain.gain.setTargetAtTime(0, t, fade / 3);
   loop.source.stop(t + fade);
 }
-const ambienceFor = () => LOOK.night ? 'ambience-night' : (LOOK.base || LOOK) === LOOKS.day ? 'ambience-day' : 'ambience-evening';
+// Morning birdsong covers dawn and day; golden hour has its own evening slot.
+const ambienceFor = () => LOOK.night ? 'ambience-night' : [LOOKS.day, LOOKS.dawn].includes(LOOK.base || LOOK) ? 'ambience-day' : 'ambience-evening';
 /** The weather's own loop on top of the time of day (only when the weather is showing, with Light on Live). */
 const weatherSound = () => !WEATHER?.live ? null : WEATHER.kind === 'rain' || WEATHER.kind === 'storm' ? 'ambience-rain'
   : WEATHER.kind === 'snow' ? 'ambience-snow' : WEATHER.windy ? 'ambience-wind' : null;
