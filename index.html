@@ -191,6 +191,11 @@
   #pauseMenu .card { max-width: 440px; padding: 26px 30px; }
   #pauseMenu h2 { margin: 0 0 16px; }
   #pauseMenu .pauseButtons { display: grid; gap: 12px; margin-bottom: 12px; }
+  /* The volume sliders from Settings, here too so they can be set mid-round. */
+  #pauseMenu .pauseVolume { display: grid; grid-template-columns: auto 1fr 3.5em; align-items: center; gap: 8px 12px; margin-bottom: 12px; }
+  #pauseMenu .pauseVolume label { font-size: calc(11px * var(--ts)); opacity: .7; }
+  #pauseMenu .pauseVolume input { width: 100%; min-width: 0; }
+  #pauseMenu .pauseVolume small { text-align: right; }
   #pauseMenu .pauseRow { display: flex; gap: 12px; }
   #pauseMenu .pauseRow button { flex: 1 1 0; white-space: nowrap; }
   #pauseMenu .note { margin: 0 0 20px; font-size: calc(11px * var(--ts)); line-height: 1.5; opacity: .8; }
@@ -836,6 +841,10 @@
     <div class="pauseButtons">
       <button id="resumeBtn">Resume <kbd>Esc</kbd></button>
       <div class="pauseRow"><button class="secondary soundToggle" data-sfx type="button">🔊 Sound on</button><button id="quitBtn" class="secondary">Quit to main menu</button></div>
+    </div>
+    <div class="pauseVolume">
+      <label for="pauseVolFx">Effects</label><input type="range" id="pauseVolFx" data-vol="fx" min="0" max="1" step="0.05" value="1"><small id="pauseVolFxValue">100%</small>
+      <label for="pauseVolBg">Background</label><input type="range" id="pauseVolBg" data-vol="bg" min="0" max="1" step="0.05" value="1"><small id="pauseVolBgValue">100%</small>
     </div>
     <p id="quitNote" class="note"></p>
     <h3 class="pauseKeysTitle">Controls</h3>
@@ -4818,7 +4827,7 @@ const SOUNDS = {
   'direction': 0.55, 'last-check': 0.6, 'final-search-armed': 0.6, 'zone-found': 0.9, 'hint-flip': 0.55,
   'guess-wrong': 0.6, 'guess-right': 0.95, 'round-lost': 0.7, 'results': 0.6, 'achievement': 0.75,
   'photo-open': 0.45, 'photo-close': 0.4, 'coach-step': 0.4,
-  'ambience-day': 0.22, 'ambience-evening': 0.22, 'ambience-night': 0.22,
+  'ambience-day': 0.22, 'ambience-evening': 0.22, 'ambience-night': 0.15,
   'ambience-rain': 0.25, 'ambience-snow': 0.2, 'ambience-wind': 0.22, 'thunder': 0.6,
 };
 const sounds = { ctx: null, buffers: new Map(), loops: new Map(), buses: null };
@@ -4905,6 +4914,14 @@ function loopAmbience() {
   loopSound(ambienceFor());
   if (weatherSound()) loopSound(weatherSound());
 }
+// The ambience follows the light and weather as they change during a round (Live turns evening into night mid-round,
+// and a slot can have no recording yet): swap to whatever should be playing now, fading the old loop out.
+setInterval(() => {
+  if (!soundOn() || !['walk', 'zone', 'hint', 'guess', 'roam'].includes(game.phase)) return;
+  const want = new Set([ambienceFor(), weatherSound()].filter(Boolean));
+  for (const id of [...sounds.loops.keys()]) if (id.startsWith('ambience') && !want.has(id)) stopLoop(id, 1.5);
+  loopAmbience();
+}, 2000);
 function setSoundOn(on) {
   store.set('sound', on ? 'on' : 'off');
   for (const id of [...sounds.loops.keys()]) stopLoop(id, 0.1);
@@ -7063,12 +7080,17 @@ function setCamSens(value) {
   return camSens;
 }
 setCamSens(store.get('camSens'));
-for (const id of ['volFx', 'volBg']) {
-  const show = () => { const pct = `${Math.round(volume(id === 'volBg' ? 'bg' : 'fx') * 100)}%`;
-    $(id).value = volume(id === 'volBg' ? 'bg' : 'fx'); $(id + 'Value').textContent = pct; $(id).setAttribute('aria-valuetext', pct); };
+// Each volume has a slider in Settings and one in the pause menu; moving either moves both.
+const VOLUME_SLIDERS = { fx: ['volFx', 'pauseVolFx'], bg: ['volBg', 'pauseVolBg'] };
+for (const [kind, ids] of Object.entries(VOLUME_SLIDERS)) {
+  const key = kind === 'bg' ? 'volBg' : 'volFx';
+  const show = () => { const pct = `${Math.round(volume(kind) * 100)}%`;
+    for (const id of ids) { $(id).value = volume(kind); $(id + 'Value').textContent = pct; $(id).setAttribute('aria-valuetext', pct); } };
   show();
-  $(id).addEventListener('input', e => { store.set(id, Number(e.target.value)); show(); applyVolumes(); });
-  if (id === 'volFx') $(id).addEventListener('change', () => sound('ui-select'));   // a sample at the new level
+  for (const id of ids) {
+    $(id).addEventListener('input', e => { store.set(key, Number(e.target.value)); show(); applyVolumes(); });
+    if (kind === 'fx') $(id).addEventListener('change', () => sound('ui-select'));   // a sample at the new level
+  }
 }
 $('camSens').addEventListener('input', e => store.set('camSens', setCamSens(e.target.value)));
 let campusIndex = [], chosenMode = store.get('mode') || 'daily', difficultyOptions = [];
