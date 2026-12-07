@@ -2841,7 +2841,7 @@ function buildTraffic() {
   const lines = streetLines(), cfg = TRAFFIC[pack.id] || { bus: ['#f4f4f4', '#2b4f8a'], extras: [], bikes: 0.6 };
   const total = Object.values(lines).reduce((n, l) => n + l.length, 0);
   if (total < 3) return false;
-  if (layer.traffic) for (const t of layer.traffic.fleets) { layer.scene.remove(t.mesh); t.mesh.geometry.dispose(); }
+  if (layer.traffic) for (const t of layer.traffic.fleets) for (const mesh of [t.mesh, t.pad]) if (mesh) { layer.scene.remove(mesh); mesh.geometry.dispose(); }
   const budget = TOUCH || PHONE.matches ? 0.5 : 1, rand = (() => { let s = 7; return () => (s = (s * 16807) % 2147483647) / 2147483647; })();
   const routes = kind => lines[kind].map(l => ({ ...l, cum: lengthOf(l.pts) })).map(l => ({ ...l, len: l.cum[l.cum.length - 1] })).filter(l => l.len > 60);
   const roads = [...routes('car'), ...routes('bus')], mains = routes('bus'), trams = routes('tram'), paths = routes('bike');
@@ -2862,7 +2862,21 @@ function buildTraffic() {
     riders.forEach((r, i) => mesh.setColorAt(i, tint.set(r.colour)));
     mesh.castShadow = true; mesh.frustumCulled = false;
     layer.scene.add(mesh);
-    fleets.push({ mesh, riders, type });
+    // A soft dark pad under each vehicle (ambient occlusion): the sun's shadow alone falls mostly under the body, or is
+    // lost in the shadow map's texels when zoomed out, so cars looked like they floated over the road.
+    let pad = null;
+    if (type !== 'bike') {
+      mesh.geometry.computeBoundingBox();
+      const box = mesh.geometry.boundingBox, w = box.max.x - box.min.x + 0.5, l = box.max.y - box.min.y + 0.5;
+      const geometry = new THREE.PlaneGeometry(w, l);
+      geometry.translate((box.max.x + box.min.x) / 2, (box.max.y + box.min.y) / 2, 0.08);
+      pad = new THREE.InstancedMesh(geometry, new THREE.MeshBasicMaterial({ color: LOOK.shadow[0], transparent: true,
+        opacity: Math.min(0.5, LOOK.shadow[1] * 1.1), depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1 }), riders.length);
+      pad.frustumCulled = false;
+      layer.scene.add(pad);
+    }
+    fleets.push({ mesh, pad, riders, type });
   };
   const roadLen = roads.reduce((n, l) => n + l.len, 0), snowy = SEASON.snow;
   add('car', 'car', roads, Math.min(140, roadLen / 45) * budget, 9, 1.8);
@@ -3141,8 +3155,10 @@ function updateTraffic(seconds) {
       m.compose(at.set(a[0] + (b[0] - a[0]) * t + dy * r.lane, a[1] + (b[1] - a[1]) * t - dx * r.lane, 0), q, scale.set(fade, fade, fade));
       r.x = at.x; r.y = at.y; r.vx = dx * r.speed; r.vy = dy * r.speed; r.fade = fade;   // for world sound
       fleet.mesh.setMatrixAt(i, m);
+      fleet.pad?.setMatrixAt(i, m);
     });
     fleet.mesh.instanceMatrix.needsUpdate = true;
+    if (fleet.pad) fleet.pad.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -4851,15 +4867,18 @@ function burst(d, at, rate, length, decay, cutoff, gain) {
   for (let i = 0; i < length * rate && at + i < d.length; i++) { y += a * (noise() - y); d[at + i] += y * gain * Math.exp(-i / (decay * rate)); }
 }
 const WORLD_SYNTH = {
-  // An engine's low buzz with a slow wobble, road rumble and tyre hiss.
+  // A petrol engine's low, smooth hum (a few harmonics, gently wavering) and soft tyre roar on asphalt. No hiss band:
+  // broadband mid-range noise read as a leaf blower.
   car: (d, rate) => {
-    let ph = 0, lo = 0, rumble = 0, hiss = 0, hissLo = 0;
-    const a1 = lpA(240, rate), a2 = lpA(120, rate), a3 = lpA(2600, rate), a4 = lpA(700, rate);
+    let ph = 0, roar = 0, roarLo = 0;
+    const a1 = lpA(420, rate), a2 = lpA(70, rate);
     for (let i = 0; i < d.length; i++) {
       const t = i / rate, w = noise();
-      ph += (44 + 4 * Math.sin(2 * Math.PI * 0.4 * t)) / rate;
-      lo += a1 * (((ph % 1) * 2 - 1) - lo); rumble += a2 * (w - rumble); hiss += a3 * (w - hiss); hissLo += a4 * (w - hissLo);
-      d[i] = lo * 0.9 + rumble * 2.2 + (hiss - hissLo) * 0.5;
+      ph += (52 + 4 * Math.sin(2 * Math.PI * 0.35 * t)) / rate;   // high enough to hear on laptop speakers
+      const p = 2 * Math.PI * ph;
+      const hum = Math.sin(p) + 0.7 * Math.sin(2 * p + 0.4) + 0.45 * Math.sin(3 * p + 1.1) + 0.3 * Math.sin(4 * p + 2) + 0.18 * Math.sin(5 * p + 0.7);
+      roar += a1 * (w - roar); roarLo += a2 * (w - roarLo);
+      d[i] = hum * 0.35 + (roar - roarLo) * 1.6;
     }
   },
   // A diesel's deeper, rattling idle and a breath of air brakes' hiss.
