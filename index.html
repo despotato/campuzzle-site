@@ -552,6 +552,11 @@
   #title button.link, #title #campusChoice button { background: none; border: 0; box-shadow: none; padding: 4px 2px; color: var(--paper);
     text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #fff8e766; font-size: calc(12px * var(--ts)); }
   #title button.link:hover { color: var(--gold); text-decoration-color: currentColor; }
+  /* Change campus is a real button, not a quiet link: framed, with a globe, on a dark backing. */
+  #title #campusChoice #changeCampus { display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px; color: var(--paper);
+    background: #14172bdd; border: 3px solid var(--paper); border-radius: 999px; box-shadow: 0 3px 0 var(--ink); text-decoration: none; }
+  #title #campusChoice #changeCampus::before { content: '🌎'; font-size: 1.1em; }
+  #title #campusChoice #changeCampus:hover { color: var(--gold); border-color: var(--gold); transform: translateY(-1px); }
   /* New players: the guided practice is a glowing gold pill right under Start, not a quiet link. */
   #title #practiceBtn.pulse { display: inline-flex; align-items: center; gap: 8px; padding: 9px 18px; opacity: 1; color: var(--gold);
     background: #14172bdd; border: 3px solid var(--gold); border-radius: 999px; box-shadow: 0 3px 0 var(--ink), 0 0 0 0 #ffd23f88;
@@ -705,6 +710,20 @@
   /* Blurred patches over text in a Street View clue (placed by placeTextPatches). */
   .textPatch { position: absolute; z-index: 1; pointer-events: none; backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px);
     background: #8a8f9a55; border-radius: 3px; }
+  /* Exploring: what you clicked. A tag over a vehicle or person, a card for a building. */
+  #inspectTag { position: fixed; z-index: 6; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap;
+    background: var(--ink, #1b1f3a); color: var(--gold); border: 2px solid var(--gold); padding: 4px 8px;
+    font-size: calc(11px * var(--ts)); text-transform: uppercase; box-shadow: 0 3px 0 #0006; }
+  #inspectCard { position: fixed; left: 16px; bottom: 16px; z-index: 6; width: min(360px, calc(100vw - 32px));
+    max-height: min(70vh, 520px); overflow: auto; padding: 14px 16px; display: grid; gap: 10px; }
+  #inspectCard img { width: 100%; max-height: 180px; object-fit: cover; border: 2px solid var(--paper); }
+  #inspectCard b { display: block; color: var(--gold); padding-right: 34px; }
+  #inspectCard small { display: block; opacity: .7; margin-top: 4px; font-size: calc(10px * var(--ts)); line-height: 1.5; }
+  #inspectCard p { font-family: system-ui, sans-serif; font-size: calc(13px * var(--ts)); line-height: 1.45; margin: 8px 0 4px; }
+  #inspectCard a { color: var(--gold); font-size: calc(11px * var(--ts)); }
+  #inspectClose { position: absolute; top: 10px; right: 10px; padding: 4px 8px; min-width: 0; }
+  /* Quitting a round: everything but the map fades while the camera flies out. */
+  body.leaving > *:not(#map) { opacity: 0; pointer-events: none; transition: opacity .4s; }
   /* Free exploring: one bar at the top saying how to get back. */
   #roamBar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; gap: 12px;
     align-items: center; padding: 8px 12px; font-size: calc(11px * var(--tsc)); max-width: calc(100vw - 24px); box-sizing: border-box; }
@@ -717,11 +736,17 @@
 <div id="map"></div>
 <div id="labels"></div>
 <div id="youMarker" class="hidden" aria-hidden="true">▼ YOU</div>
+<div id="inspectTag" class="hidden" aria-live="polite"></div>
+<aside id="inspectCard" class="panel hidden" aria-label="About this building">
+  <button id="inspectClose" class="secondary" type="button" aria-label="Close">✕</button>
+  <img id="inspectImg" alt="" class="hidden">
+  <div><b id="inspectTitle"></b><small id="inspectMeta"></small><p id="inspectText"></p>
+    <a id="inspectLink" class="hidden" target="_blank" rel="noopener noreferrer">Read on Wikipedia ↗</a></div>
+</aside>
 <div id="vignette"></div>
 
 <div id="hud" class="panel hidden" aria-live="polite">
   <div id="stages"><b id="stage1" class="on">1. Find the zone</b>→<b id="stage2">2. Guess the place</b></div>
-  <div class="row"><span>Distance</span><b id="dist">0 m</b></div>
   <div class="row"><span>Time</span><b id="time">00:00</b></div>
   <div class="row"><span>Checks</span><span id="pips"></span></div>
 </div>
@@ -1272,6 +1297,9 @@ const seasonalDraw = draw => px => draw((x, y, w, h, colour) => px(x, y, w, h, s
 const LOOK_UNIFORMS = {
   lookTint: { value: new THREE.Color(1, 1, 1) }, lookHaze: { value: new THREE.Color('#c8dce7') }, lookHazeMax: { value: 0 },
   lookEye: { value: new THREE.Vector2() }, lookStart: { value: 400 }, lookEnd: { value: 1800 }, lookNight: { value: 0 },
+  // A second haze measured from the camera, so things far from you fade even inside the campus (lookEye's haze only
+  // starts at the campus edge, and distant facades blurred to a pale grey that read as snow).
+  lookCam: { value: new THREE.Vector2() }, lookCamStart: { value: 1e9 }, lookCamEnd: { value: 2e9 },
   lookSnow: { value: 0 },
 };
 function setLookUniforms() {
@@ -1293,7 +1321,8 @@ if (lookSnow > 0.0) {   // snow settles on whatever is flat enough: roofs, ledge
   vec3 lookN = normalize(cross(dFdx(vLookPos), dFdy(vLookPos)));
   outgoingLight = mix(outgoingLight, vec3(0.88, 0.91, 0.95) * lookTint, lookSnow * smoothstep(0.72, 0.9, abs(lookN.z)));
 }
-outgoingLight = mix(outgoingLight, lookHaze, lookHazeMax * smoothstep(lookStart, lookEnd, distance(vLookXY, lookEye)));
+outgoingLight = mix(outgoingLight, lookHaze, lookHazeMax * max(smoothstep(lookStart, lookEnd, distance(vLookXY, lookEye)),
+  smoothstep(lookCamStart, lookCamEnd, distance(vLookXY, lookCam))));
 #include <opaque_fragment>`;
 const LOOK_DECLARE = `
 uniform vec3 lookTint;
@@ -1302,6 +1331,9 @@ uniform float lookHazeMax;
 uniform vec2 lookEye;
 uniform float lookStart;
 uniform float lookEnd;
+uniform vec2 lookCam;
+uniform float lookCamStart;
+uniform float lookCamEnd;
 uniform float lookNight;
 uniform float lookSnow;
 varying vec2 vLookXY;
@@ -3430,6 +3462,7 @@ function updateStudents(seconds) {
     q.setFromAxisAngle(up, Math.atan2(-dx, dy));
     const bob = Math.abs(Math.sin(run * 2.6)) * 0.06;
     m.compose(at.set(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, bob), q, one);
+    w.x = at.x; w.y = at.y;   // for clicking on them (inspect)
     for (const mesh of students.meshes) mesh.setMatrixAt(i, m);
   });
   for (const mesh of students.meshes) mesh.instanceMatrix.needsUpdate = true;
@@ -3535,8 +3568,10 @@ function hazePlane() {
     vertexShader: `varying vec2 vLookXY;
 void main() { vLookXY = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: `uniform vec3 lookHaze; uniform float lookHazeMax; uniform vec2 lookEye; uniform float lookStart; uniform float lookEnd;
+uniform vec2 lookCam; uniform float lookCamStart; uniform float lookCamEnd;
 varying vec2 vLookXY;
-void main() { gl_FragColor = vec4(lookHaze, lookHazeMax * smoothstep(lookStart, lookEnd, distance(vLookXY, lookEye))); }`,
+void main() { gl_FragColor = vec4(lookHaze, lookHazeMax * max(smoothstep(lookStart, lookEnd, distance(vLookXY, lookEye)),
+  smoothstep(lookCamStart, lookCamEnd, distance(vLookXY, lookCam)))); }`,
   });
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), material);
   plane.position.z = 0.04;
@@ -3797,6 +3832,7 @@ function buildingLayer() {
       updateStreetFurniture(this.furniture, seconds);
       SWAY.time.value = seconds;
       updateConstruction(this.construction, seconds);
+      updateInspect();
       // Camera position in local metres: the eye is where the projection sends w to 0 (clip-space direction 0,0,1,0).
       const eye = t.eye.set(0, 0, 1, 0).applyMatrix4(t.inverse.copy(this.camera.projectionMatrix).invert());
       PARALLAX_EYE.value.set(eye.x / eye.w, eye.y / eye.w, eye.z / eye.w);
@@ -3823,6 +3859,10 @@ function buildingLayer() {
       }
       LOOK_UNIFORMS.lookStart.value = fogged ? ahead + LOOK.hazeNear : reach.r;
       LOOK_UNIFORMS.lookEnd.value = fogged ? ahead + LOOK.hazeFar : reach.r + 260;
+      // From the camera: clear to a little past the spot you're looking at, then fading out over the next 700 m.
+      LOOK_UNIFORMS.lookCam.value.set(ex, ey);
+      LOOK_UNIFORMS.lookCamStart.value = fogged ? 1e9 : Math.max(250, ahead + 150);
+      LOOK_UNIFORMS.lookCamEnd.value = fogged ? 2e9 : Math.max(250, ahead + 150) + 700;
       if (this.precip) {
         const now = performance.now() / 1000;
         // The weather falls between the camera and what it looks at, in a box scaled to the camera's distance:
@@ -4096,6 +4136,11 @@ function addGameLayers() {
   map.on('render', placeLabels);
   map.on('resize', reaimFlight);
   map.on('click', onMapTap);
+  // Exploring: the pointer shows a hand over anything that can be clicked (inspect).
+  map.on('mousemove', e => {
+    if (game.phase !== 'roam' || game.mapView) return;
+    map.getCanvas().style.cursor = thingAt(e.point) || buildingAt(e.point) != null ? 'pointer' : '';
+  });
   map.on('mousemove', e => {
     if (!game.mapView || game.travelling) return;
     const to = [e.lngLat.lng, e.lngLat.lat], cursor = $('travelCursor'), open = isOpen(to) || !!nearbyOpen(to);
@@ -4117,6 +4162,7 @@ function refreshHighlights() {
     if (w !== game.target) want.set(id, game.guessed.has(w) ? '#4a5578' : w === game.hover ? '#fff3b0' : '#8fe0cc');
   }
   if (game.target != null) for (const id of [game.target, ...(partsOf.get(game.target) || [])]) want.set(id, '#ffd23f');
+  if (inspect.building != null) for (const id of [inspect.building, ...(partsOf.get(inspect.building) || [])]) want.set(id, '#ffe27a');
   for (const id of tinted.keys()) if (!want.has(id)) tintBuilding(id, null);
   for (const [id, color] of want) if (tinted.get(id) !== color) tintBuilding(id, color);
   tinted.clear();
@@ -4755,14 +4801,134 @@ function toggleMapView(force) {
     lookAroundMode();
   }
 }
+// ---------- exploring: click a vehicle, a person or a building to see what it is ----------
+const inspect = { thing: null, building: null, ring: null, token: 0 };
+const THING_NAMES = { car: 'a car', van: 'a delivery van', bus: 'a city bus', tram: 'a streetcar', taxi: 'a taxi',
+  firetruck: 'a fire truck', ambulance: 'an ambulance', police: 'a police car', plow: 'a snowplough', bike: 'a cyclist',
+  student: 'a student' };
+const THING_HEIGHT = { bus: 3.2, tram: 3.4, firetruck: 3, plow: 3, van: 2.4, bike: 1.8, student: 1.8 };
+/** A local-metre point on screen (CSS pixels), from the 3D layer's camera; null if behind the camera. */
+function screenOf(x, y, z) {
+  const camera = scene3d.layer?.camera;
+  if (!camera) return null;
+  const v = new THREE.Vector4(x, y, z, 1).applyMatrix4(camera.projectionMatrix);
+  if (v.w <= 0) return null;
+  const canvas = map.getCanvas();
+  return [(v.x / v.w + 1) / 2 * canvas.clientWidth, (1 - v.y / v.w) / 2 * canvas.clientHeight];
+}
+/** Every vehicle, cyclist and walking student that can be clicked, with where it is now. */
+function things() {
+  const list = [], layer = scene3d.layer;
+  for (const fleet of layer?.traffic?.fleets || []) fleet.riders.forEach(r => {
+    if (r.x != null && (r.fade ?? 1) > 0.5) list.push({ kind: fleet.type, ref: r });
+  });
+  for (const w of layer?.students?.walks || []) if (w.x != null) list.push({ kind: 'student', ref: w });
+  return list;
+}
+/** The vehicle or person nearest the point on screen, if one is close enough to have been meant. */
+function thingAt(point) {
+  let best = null, bestD = Infinity;
+  for (const t of things()) {
+    const h = THING_HEIGHT[t.kind] || 1.6, foot = screenOf(t.ref.x, t.ref.y, 0), head = screenOf(t.ref.x, t.ref.y, h);
+    if (!foot || !head) continue;
+    const size = Math.max(16, Math.abs(foot[1] - head[1]) * 0.9);   // the closer it is, the bigger the target
+    const mid = [(foot[0] + head[0]) / 2, (foot[1] + head[1]) / 2], d = Math.hypot(point.x - mid[0], point.y - mid[1]);
+    if (d < size && d < bestD) { best = t; bestD = d; }
+  }
+  return best;
+}
+function buildingAt(point) {
+  const found = map.queryRenderedFeatures(point, { layers: ['buildings'] });
+  return found.length ? whole(found[0].id) : null;
+}
+function inspectThing(thing) {
+  clearInspect();
+  inspect.thing = thing;
+  const layer = scene3d.layer;
+  if (layer && !inspect.ring) {
+    inspect.ring = new THREE.Mesh(new THREE.RingGeometry(1.6, 2.1, 32),
+      new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }));
+    inspect.ring.renderOrder = 50;
+    layer.scene.add(inspect.ring);
+  }
+  const r = thing.ref;
+  $('inspectTag').textContent = `This is ${THING_NAMES[thing.kind] || 'a vehicle'}${r.siren ? ', on a call' : ''}`;
+  show('inspectTag');
+  sound('ui-select');
+}
+/** Keeps the ring under and the tag over whatever was clicked, every frame. */
+function updateInspect() {
+  const t = inspect.thing, ring = inspect.ring;
+  if (ring) ring.visible = !!t;
+  if (!t) return;
+  const { x, y } = t.ref, size = t.kind === 'bus' || t.kind === 'tram' || t.kind === 'firetruck' ? 2.6 : t.kind === 'student' || t.kind === 'bike' ? 0.8 : 1.6;
+  const pulse = 1 + Math.sin(performance.now() / 180) * 0.08;
+  ring.position.set(x, y, 0.2); ring.scale.setScalar(size * pulse);
+  const head = screenOf(x, y, (THING_HEIGHT[t.kind] || 1.6) + 0.8), tag = $('inspectTag');
+  tag.classList.toggle('hidden', !head);
+  if (head) { tag.style.left = head[0] + 'px'; tag.style.top = head[1] + 'px'; }
+}
+/** A building's card: its name and what the pack knows, and its Wikipedia summary and photo when there is one. */
+async function inspectBuilding(id) {
+  clearInspect();
+  const b = buildings.get(id);
+  if (!b) return;
+  inspect.building = id;
+  refreshHighlights();
+  const token = ++inspect.token, landmark = pack.landmarks.find(l => l.building === id);
+  const name = landmark?.name || b.label || b.name || 'A building';
+  $('inspectTitle').textContent = name;
+  $('inspectMeta').textContent = [landmark?.category, b.built && `Built ${b.built}`, b.architect && `Architect: ${b.architect}`,
+    b.formerName && `Formerly ${b.formerName}`, b.address].filter(Boolean).join(' · ');
+  $('inspectText').textContent = landmark?.facts?.[0] || (b.name ? 'Looking it up…' : 'No name on the map for this one.');
+  $('inspectImg').classList.add('hidden'); $('inspectLink').classList.add('hidden');
+  show('inspectCard');
+  sound('ui-select');
+  const w = await wikiSummary(landmark?.wikipedia, landmark ? null : (b.name || null), [b.lon, b.lat]);
+  if (token !== inspect.token) return;   // another click since
+  if (!w) { if (!landmark?.facts?.length) $('inspectText').textContent = b.name ? 'No Wikipedia article for this one.' : 'No name on the map for this one.'; return; }
+  $('inspectText').textContent = w.extract.length > 600 ? w.extract.slice(0, 597) + '…' : w.extract;
+  if (w.image) { $('inspectImg').src = w.image; $('inspectImg').classList.remove('hidden'); }
+  $('inspectLink').href = w.url; $('inspectLink').classList.remove('hidden');
+}
+/**
+ * The Wikipedia summary for a landmark's own article, or (for any other named building) the article of that exact
+ * name, kept only if Wikipedia places it within 400 m of the building, so a namesake elsewhere never shows.
+ */
+const wikiCache = new Map();
+async function wikiSummary(title, guess, at) {
+  const name = title || guess;
+  if (!name) return null;
+  if (!wikiCache.has(name)) wikiCache.set(name, fetch('https://en.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(name.replace(/ /g, '_')))
+    .then(r => r.ok ? r.json() : null).catch(() => null));
+  const r = await wikiCache.get(name);
+  if (!r?.extract || r.type === 'disambiguation') return null;
+  if (!title) {
+    const c = r.coordinates;
+    if (!c || distOf([c.lon, c.lat], at) > 400) return null;
+  }
+  return { title: r.title, extract: r.extract, url: r.content_urls?.desktop?.page || `https://en.wikipedia.org/wiki/${encodeURIComponent(r.title)}`,
+    image: r.thumbnail?.source?.startsWith('https://') ? r.thumbnail.source : null };
+}
+function clearInspect() {
+  inspect.thing = null; inspect.token++;
+  if (inspect.ring) inspect.ring.visible = false;
+  hide('inspectTag'); hide('inspectCard');
+  if (inspect.building != null) { inspect.building = null; refreshHighlights(); }
+}
+$('inspectClose').addEventListener('click', clearInspect);
+
 /** Where you stand: the camera orbits this spot; you move only by travelling with the map. */
 const LOOK_ZOOM = 18;
 function drawAvatar() {
   const lift = game.avatarLift || 0;
   const parts = avatarFeatures(game.pos, game.heading).filter(f => f.properties.color !== '#00000055');
   if (lift) for (const f of parts) { f.properties.base += lift; f.properties.top += lift; }
-  map.getSource('avatar').setData(fc(parts));
   const layer = scene3d.layer;
+  // The 3D scene draws the mascot itself (drawAvatarOutline), in step with every frame. The map's own copy updates a
+  // frame or more late (its data is processed off the main thread) and came apart from the outline at speed, so it's
+  // only the fallback for when there's no 3D scene.
+  map.getSource('avatar').setData(fc(layer ? [] : parts));
   if (!layer) return;
   // An invisible copy of the mascot in the 3D scene, so the sun casts its shadow like the buildings'.
   for (const old of [...layer.avatarShadow.children]) { old.geometry.dispose(); layer.avatarShadow.remove(old); }
@@ -4821,8 +4987,8 @@ const pitchFor = zoom => 50 + (zoom - ZOOM_MIN) * 4;
 // A slot plays sounds/<id>.mp3 if it exists and stays silent if not, so the game works with any, all or none of them.
 // Volumes live here so the mix can be tuned in one place.
 const SOUNDS = {
-  'ui-click': 0.35, 'ui-hover': 0.15, 'ui-select': 0.45, 'picker-open': 0.5, 'campus-fly': 0.6, 'round-start': 0.7,
-  'pin-drop': 0.55, 'walk': 0.45, 'arrive': 0.5, 'blocked': 0.45, 'map-open': 0.45, 'map-close': 0.4, 'replay': 0.55,
+  'ui-click': 0.35, 'ui-hover': 0.15, 'ui-select': 0.45, 'picker-open': 0.5, 'campus-fly': 0.35, 'round-start': 0.7,
+  'pin-drop': 0.3, 'walk': 0.45, 'arrive': 0.5, 'blocked': 0.45, 'map-open': 0.45, 'map-close': 0.4, 'replay': 0.55,
   'check-hot': 0.75, 'check-warm': 0.7, 'check-cool': 0.7, 'check-cold': 0.7, 'trend-warmer': 0.55, 'trend-colder': 0.55,
   'direction': 0.55, 'last-check': 0.6, 'final-search-armed': 0.6, 'zone-found': 0.9, 'hint-flip': 0.55,
   'guess-wrong': 0.6, 'guess-right': 0.95, 'round-lost': 0.7, 'results': 0.6, 'achievement': 0.75,
@@ -5399,6 +5565,14 @@ function placePreview() {
 function onMapTap(e) {
   if (!canWalk() || game.travelling) return;
   if (onPreviewPin(e.point)) { (game.phase === 'roam' ? roamTo : travelTo)(game.preview); return; }
+  // Exploring: a car, bus, cyclist or student is named; a building opens its card. The ground drops a pin as ever.
+  if (game.phase === 'roam' && !game.mapView) {
+    const thing = thingAt(e.point);
+    if (thing) { inspectThing(thing); return; }
+    const building = buildingAt(e.point);
+    if (building != null) { inspectBuilding(building); return; }
+    clearInspect();
+  }
   let to = [e.lngLat.lng, e.lngLat.lat];
   if (distOf(to, game.pos) > 1500) { toast('Tap the ground', 'cold', 'Tap somewhere on the ground to drop a pin.'); return; }
   if (!isOpen(to)) to = game.mapView ? nearbyOpen(to) : inFrontOf(to);
@@ -5652,8 +5826,7 @@ async function fillResults(r, saveError) {
   $('targetCat').textContent = r.target.category;
   const sc = r.score, ordinal = ['1st', '2nd', '3rd'][r.guessesUsed - 1];
   const lines = [
-    ['Route efficiency', r.secondsToZone == null ? 'Zone not found'
-      : `${sc.efficiency}% efficient: ${r.metresWalked} m to the zone, ${r.shortestMetres} m shortest (walking inside it is free)`, sc.route],
+    ['Zone found', r.secondsToZone == null ? 'Zone not found' : `Found with ${r.checksUsed} ${r.checksUsed === 1 ? 'check' : 'checks'}`, sc.route],
     ['Identification', r.won ? `Correct on the ${ordinal} guess` : 'Not identified', sc.guess],
     ['Hint bonus', r.hintLevel ? `${r.hintLevel[0].toUpperCase() + r.hintLevel.slice(1)} hint ×${sc.multiplier}` : 'No hint', sc.hintBonus],
     ['Checks saved', r.secondsToZone == null ? 'Zone not found' : `${Math.max(0, (game.checksTotal || 6) - r.checksUsed)} of ${(game.checksTotal || 6) - 1} saveable (the finding check is free)`, sc.checkBonus],
@@ -6069,7 +6242,7 @@ async function openStats() {
     ['Win rate', stats.winRate + '%'],
     ['Average score', stats.averageScore],
     ['Best score', stats.bestScore],
-    ['Average route efficiency', stats.averageRouteEfficiency + '%'],
+    ['Average checks saved', stats.averageRouteEfficiency + '%'],
     ['Favourite hint', stats.favouriteHintLevel],
     ['Current daily streak', stats.currentDailyStreak + ' days'],
     ['Longest daily streak', stats.longestDailyStreak + ' days'],
@@ -6202,9 +6375,9 @@ const TUTORIAL = [
   ['The goal', `<div class="tA zone"><i class="you"></i><i class="ring">?</i></div>`,
     'A circle, the zone, is hidden around one place on campus: usually a building, sometimes a park or a field. Find the zone, then name the place.'],
   ['Move around', `<div class="tA walk"><b class="trail"></b><i class="ring"></i><i class="post"></i><i class="pin"></i><i class="you"></i></div>`,
-    '{tap} the ground to drop a pin, then {tap} the pin to walk there. The shorter your walk to the zone, the more points.'],
+    '{tap} the ground to drop a pin, then {tap} the pin to walk there. Walk as far as you like: only checks count.'],
   ['Check the heat', `<div class="tA heat"><span style="background:#6f8cff">Cold</span><span style="background:#ff9f1c">Warmer</span><span style="background:#ff4d2e">Hot</span></div>`,
-    'Press Check to take the temperature where you stand: the hotter, the closer the zone. You have {checks} checks. A check inside the zone finds it.'],
+    'Press Check to take the temperature where you stand: the hotter, the closer the zone. You have {checks} checks; every one you save scores. A check inside the zone finds it.'],
   ['Name the place', `<div class="tA cards"><span>?</span><span>?</span><span>?</span></div>`,
     'In the zone, pick a hint card (harder hints score more), then {tap} the building or open space you think it is. You get three guesses.'],
 ];
@@ -6270,7 +6443,7 @@ const LocalRules = (() => {
     normal: { checks: 6, zoneRadius: 90, minStartDistance: 450, maxStartDistance: 900 },
     hard: { checks: 4, zoneRadius: 75, minStartDistance: 475, maxStartDistance: 800 },
   };
-  const RADIUS = PRESETS.normal.zoneRadius, GUESSES = 3, DIRECTION_CHECK = 3, GUESS_POINTS = [250, 100, 25], FULL_ROUTE = 0.8;
+  const RADIUS = PRESETS.normal.zoneRadius, GUESSES = 3, DIRECTION_CHECK = 3, GUESS_POINTS = [250, 100, 25];
   const MULT = { easy: 1, normal: 1.5, hard: 2 };
   // Mirrors Expedition.ZONE_GROWTH and MAX_ZONE_RADIUS: a zone grows only where 90 m offers no real choice.
   const ZONE_GROWTH = 20, MAX_ZONE_RADIUS = 150;
@@ -6834,16 +7007,15 @@ const LocalRules = (() => {
     return Math.max(0, round.walked - inside);
   }
   function score() {
-    const toZone = metresToZone();
-    const found = round.zoneAt != null, efficiency = toZone > 0 ? Math.min(1, round.shortest.metres / toZone) : 0;
-    const route = found ? Math.round(400 * Math.min(1, efficiency / FULL_ROUTE)) : 0;
+    // Mirrors Expedition.score: 100 for finding the zone, up to 400 for checks saved (distance and time don't count).
+    const found = round.zoneAt != null, route = found ? 100 : 0;
     const guessPts = round.won ? GUESS_POINTS[round.guesses.length - 1] : 0, multiplier = MULT[round.hint] || 1;
     const hintBonus = Math.round(guessPts * (multiplier - 1));
     const checks = round.settings.checks;
-    const checkBonus = found && checks > 1
-      ? Math.round(100 * Math.min(checks - 1, checks - round.checks.length) / (checks - 1)) : 0;
+    const saved = found && checks > 1 ? Math.min(checks - 1, checks - round.checks.length) / (checks - 1) : 0;
+    const checkBonus = Math.round(400 * saved);
     const short = metresShort(), nearMiss = short == null ? 0 : Math.round(100 * Math.max(0, 1 - short / NEAR_MISS));
-    return { route, efficiency: Math.round(efficiency * 100), guess: guessPts, hintBonus, checkBonus, nearMiss, multiplier,
+    return { route, efficiency: Math.round(saved * 100), guess: guessPts, hintBonus, checkBonus, nearMiss, multiplier,
       total: route + guessPts + hintBonus + checkBonus + nearMiss, max: 1000 };
   }
   /** Mirrors Expedition.metresShortOfZone: unfound zone, closest check (or the final search) beyond a check's reach. */
@@ -7725,6 +7897,7 @@ async function roamTo(to) {
 /** Back to the home screen: the camera flies up and out over the campus, and the title floats back in. */
 function leaveRoam() {
   if (game.phase !== 'roam') return;
+  clearInspect();
   if (game.mapView) toggleMapView(false);
   game.phase = 'title';
   game.keys = {}; game.preview = null; game.pos = null;   // no mascot: the street sounds fade with it
@@ -7823,7 +7996,6 @@ function renderHud() {
   const key = [dist, time, total, game.checkCount, game.checksLeft > 0, game.phase].join('|');
   if (key === hudShown && pips.childElementCount === total) return;
   hudShown = key;
-  $('dist').textContent = dist;
   $('time').textContent = time;
   if (pips.childElementCount !== total) pips.innerHTML = '<i></i>'.repeat(total);
   [...pips.children].forEach((pip, i) => pip.classList.toggle('used', i < game.checkCount));
@@ -7954,7 +8126,19 @@ function openMenu() {
 const closeMenu = () => hide('pauseMenu');
 function quitToMenu() {
   saveDailyRun();   // a daily is saved as it goes; this makes sure the latest position is in too
-  location.reload();   // a fresh title screen (a daily in progress shows Resume daily there)
+  // Fly back out over the campus first (as Esc does when exploring), with the round's UI faded away, then load a
+  // fresh title screen from the same view (a daily in progress shows Resume daily there).
+  closeMenu();
+  if (game.mapView) toggleMapView(false);
+  game.phase = 'leaving'; game.keys = {}; game.autopilot = null;
+  document.body.classList.add('leaving');
+  for (const id of [...sounds.loops.keys()]) stopLoop(id, 0.6);
+  map.getSource('avatar')?.setData(fc([]));
+  setInteractive(false); map.setMaxBounds(null);
+  sound('campus-fly');
+  const reload = () => location.reload();
+  flyTo({ center: ORIGIN, ...CAMPUS_VIEW, bearing: -20, duration: 2600 }).then(reload, reload);
+  setTimeout(reload, 4000);   // whatever happens to the flight
 }
 $('controlsBtn').addEventListener('click', openMenu);
 $('resumeBtn').addEventListener('click', closeMenu);
