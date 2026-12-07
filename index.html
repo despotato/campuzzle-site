@@ -2689,8 +2689,10 @@ function buildSky() {
 /** Keeps the sky centred on the camera; clouds drift with the wind (or a light westerly). */
 function updateSky(sky, eye, seconds) {
   const { disc, stars, clouds, dir } = sky.userData;
-  if (disc) disc.position.set(eye.x + dir.x * 2400, eye.y + dir.y * 2400, dir.z * 2400);
-  if (stars) { stars.position.set(eye.x, eye.y, 0); stars.scale.setScalar(2400); }
+  // All of it is placed from the eye, height too (like the clouds): from high up the sun would otherwise sit below
+  // the camera, on the ground (it showed on the country map after exploring).
+  if (disc) disc.position.set(eye.x + dir.x * 2400, eye.y + dir.y * 2400, eye.z + dir.z * 2400);
+  if (stars) { stars.position.set(eye.x, eye.y, eye.z); stars.scale.setScalar(2400); }
   const wind = WEATHER?.wind || [3, 0.5];
   // Centred on the eye (height too); drifting round the sky with the wind, smoothly (no wrap-around jump).
   clouds.position.set(eye.x, eye.y, eye.z);
@@ -3806,7 +3808,10 @@ function buildingLayer() {
       }
       const fogged = LOOK.hazeNear != null, reach = campusReach();
       if (fogged) LOOK_UNIFORMS.lookEye.value.set(ex, ey); else LOOK_UNIFORMS.lookEye.value.set(reach.x, reach.y);
-      if (this.sky) updateSky(this.sky, PARALLAX_EYE.value, seconds);
+      if (this.sky) {
+        this.sky.visible = this.map.getZoom() >= 12;   // the sky belongs to a campus; zoomed out to a city or country, none
+        updateSky(this.sky, PARALLAX_EYE.value, seconds);
+      }
       LOOK_UNIFORMS.lookStart.value = fogged ? ahead + LOOK.hazeNear : reach.r;
       LOOK_UNIFORMS.lookEnd.value = fogged ? ahead + LOOK.hazeFar : reach.r + 260;
       if (this.precip) {
