@@ -4823,7 +4823,7 @@ const WORLD = {
   bus: { volume: 0.28, reach: 90, voices: 2, ref: 10 },
   tram: { volume: 0.3, reach: 130, voices: 2, ref: 12 },
   bike: { volume: 0.2, reach: 26, voices: 2, ref: 4 },
-  trees: { volume: 0.16, reach: 35, voices: 1, ref: 6 },
+  trees: { volume: 0.035, reach: 35, voices: 1, ref: 6 },
 };
 const WORLD_KIND = { car: 'car', van: 'car', taxi: 'car', police: 'car', ambulance: 'car', firetruck: 'bus', bus: 'bus',
   plow: 'bus', tram: 'tram', bike: 'bike' };
@@ -4900,10 +4900,10 @@ const WORLD_SYNTH = {
     const seconds = d.length / rate;
     for (let t = 1.2; t < seconds - 0.3; t += 1 / 15) if ((t % 3) < 1.4) burst(d, Math.round(t * rate), rate, 0.01, 0.002, 6000, 0.55);
   },
-  // Leaves: bright noise swelling and fading with the gusts.
+  // Leaves: soft, low-mid noise (background, not a hiss) swelling and fading with the gusts.
   trees: (d, rate) => {
     let hi = 0, hiLo = 0, gust = 0;
-    const a1 = lpA(5000, rate), a2 = lpA(1100, rate), a3 = lpA(0.6, rate);
+    const a1 = lpA(2400, rate), a2 = lpA(250, rate), a3 = lpA(0.6, rate);
     for (let i = 0; i < d.length; i++) {
       const w = noise();
       hi += a1 * (w - hi); hiLo += a2 * (w - hiLo); gust += a3 * (noise() * 40 - gust);
@@ -5034,7 +5034,7 @@ function updateWorldSound(traffic) {
     const w = 1 / (1 + (d / spec.ref) ** 2);
     weight += w; side += w * Math.sin(Math.atan2(dx, dy) - bearing);
   }
-  const leaves = SEASON.name === 'winter' ? 0.45 : 1, wind = WEATHER?.windy ? 1.7 : 1;
+  const leaves = SEASON.name === 'winter' ? 0.45 : 1, wind = WEATHER?.windy ? 1.4 : 1;
   steer(worldVoice('trees', 0), spec.volume * Math.min(1, weight / 2.5) * leaves * wind, weight ? side / weight * 0.7 : 0, 1);
 }
 
