@@ -682,6 +682,8 @@
   #clueThumb small { font-size: calc(10px * var(--tsc)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   @media (max-width: 640px), (pointer: coarse) { #clueThumb small { font-size: calc(8px * var(--tsc)); }
     #clueThumb { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 30px + 36px * var(--ts)); } }
+  #title { cursor: pointer; }   /* the campus behind it: click to explore */
+  #title .card, #title .titleTop, #title nav { cursor: auto; }
   /* Free exploring: one bar at the top saying how to get back. */
   #roamBar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 6; display: flex; gap: 12px;
     align-items: center; padding: 8px 12px; font-size: calc(11px * var(--tsc)); max-width: calc(100vw - 24px); box-sizing: border-box; }
@@ -756,7 +758,7 @@
     <div class="seg hidden" id="diffChips" role="radiogroup" aria-label="Difficulty"></div>
     <button id="startBtn">Play</button>
     <p id="modeNote"></p>
-    <div class="titleLinks"><button id="practiceBtn" class="link" type="button">Practice</button><button id="roamBtn" class="link" type="button" title="Walk and look around the campus, no game">Explore freely</button><button id="viewDailyResult" class="link hidden" type="button">Today's result</button></div>
+    <div class="titleLinks"><button id="practiceBtn" class="link" type="button">Practice</button><button id="viewDailyResult" class="link hidden" type="button">Today's result</button></div>
     <p id="loading">Loading campus…</p>
   </div>
 </section>
@@ -2834,26 +2836,46 @@ function streetLines() {
       keep();
     }
   }
-  // Join pieces that meet end to end (tiles cut roads at their edges), so vehicles don't vanish mid-street.
-  const near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1.5;
+  // Join pieces that meet end to end (tiles cut roads at their edges, and streets end at crossings), so vehicles
+  // drive on through instead of reaching an end. A two-way piece may be joined either way round; both ends grow.
+  const NEAR = 3, near = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < NEAR;
   for (const kind of Object.keys(pieces)) {
-    const list = pieces[kind], key = p => `${Math.round(p[0])},${Math.round(p[1])}`, starts = new Map();
-    for (const piece of list) {
-      const k = key(piece.pts[0]) + '|' + piece.oneway;
-      if (!starts.has(k)) starts.set(k, []);
-      starts.get(k).push(piece);
-    }
+    const list = pieces[kind], cellOf = p => [Math.floor(p[0] / NEAR), Math.floor(p[1] / NEAR)], ends = new Map();
+    const index = (p, piece) => { const k = cellOf(p).join(','); if (!ends.has(k)) ends.set(k, []); ends.get(k).push(piece); };
+    for (const piece of list) { index(piece.pts[0], piece); index(piece.pts.at(-1), piece); }
+    // A piece that carries on from point p, the way `oneway` allows: [piece, its points in driving order] or null.
+    const following = (self, p) => {
+      const [cx, cy] = cellOf(p);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const q of ends.get(`${cx + dx},${cy + dy}`) || []) {
+        if (q === self || q.used || q.oneway !== self.oneway) continue;
+        if (near(p, q.pts[0])) return [q, q.pts];
+        if (!self.oneway && near(p, q.pts.at(-1))) return [q, [...q.pts].reverse()];
+      }
+      return null;
+    };
     for (const piece of list) {
       if (piece.used) continue;
-      for (let guard = 0; guard < 50; guard++) {
-        const end = piece.pts[piece.pts.length - 1];
-        const next = (starts.get(key(end) + '|' + piece.oneway) || []).find(q => q !== piece && !q.used && near(end, q.pts[0]));
+      piece.used = true;
+      for (let guard = 0; guard < 60; guard++) {   // forwards from its end
+        const next = following(piece, piece.pts.at(-1));
         if (!next) break;
-        next.used = true;
-        piece.pts = piece.pts.concat(next.pts.slice(1));
+        next[0].used = true; piece.pts = piece.pts.concat(next[1].slice(1));
       }
+      for (let guard = 0; guard < 60; guard++) {   // and backwards from its start
+        const start = piece.pts[0];
+        let prev = null;
+        const [cx, cy] = cellOf(start);
+        for (let dx = -1; dx <= 1 && !prev; dx++) for (let dy = -1; dy <= 1 && !prev; dy++) for (const q of ends.get(`${cx + dx},${cy + dy}`) || []) {
+          if (q === piece || q.used || q.oneway !== piece.oneway) continue;
+          if (near(start, q.pts.at(-1))) { prev = [q, q.pts]; break; }
+          if (!piece.oneway && near(start, q.pts[0])) { prev = [q, [...q.pts].reverse()]; break; }
+        }
+        if (!prev) break;
+        prev[0].used = true; piece.pts = prev[1].concat(piece.pts.slice(1));
+      }
+      piece.kept = true;
     }
-    pieces[kind] = list.filter(piece => !piece.used);
+    pieces[kind] = list.filter(piece => piece.kept);
   }
   return pieces;
 }
@@ -3169,14 +3191,19 @@ function updateTraffic(seconds) {
   const { m, q, up, s: scale, at } = TRAFFIC_TEMP;
   for (const fleet of traffic.fleets) {
     fleet.riders.forEach((r, i) => {
-      const { pts, cum, len } = r.line, run = (seconds * r.speed + r.phase) % len, d = r.dir > 0 ? run : len - run;
+      // Two-way streets: drive to the end, turn round and come back on the other side. One-way: start again, shrinking
+      // away at the end and growing in at the start (only where a one-way street really ends).
+      const { pts, cum, len } = r.line, twoWay = !r.line.oneway, run = (seconds * r.speed + r.phase) % (twoWay ? 2 * len : len);
+      let d, dir = r.dir;
+      if (twoWay) { const out = run < len; d = out ? run : 2 * len - run; if (!out) dir = -dir; if (r.dir < 0) d = len - d; }
+      else d = r.dir > 0 ? run : len - run;
       let k = 1;
       while (k < cum.length - 1 && cum[k] < d) k++;
       const a = pts[k - 1], b = pts[k], t = (d - cum[k - 1]) / Math.max(1e-6, cum[k] - cum[k - 1]);
-      let dx = (b[0] - a[0]) * r.dir, dy = (b[1] - a[1]) * r.dir;
+      let dx = (b[0] - a[0]) * dir, dy = (b[1] - a[1]) * dir;
       const n = Math.hypot(dx, dy) || 1; dx /= n; dy /= n;
       q.setFromAxisAngle(up, Math.atan2(-dx, dy));
-      const fade = Math.min(1, run / 8, (len - run) / 8);
+      const fade = twoWay ? 1 : Math.min(1, run / 8, (len - run) / 8);
       m.compose(at.set(a[0] + (b[0] - a[0]) * t + dy * r.lane, a[1] + (b[1] - a[1]) * t - dx * r.lane, 0), q, scale.set(fade, fade, fade));
       r.x = at.x; r.y = at.y; r.vx = dx * r.speed; r.vy = dy * r.speed; r.fade = fade;   // for world sound
       fleet.mesh.setMatrixAt(i, m);
@@ -4659,7 +4686,7 @@ function addCheckMarker(point, heat, number, text, direction, temperature) {
 
 // ---------- full map view (M) ----------
 function toggleMapView(force) {
-  if (game.phase !== 'walk') return;
+  if (!canWalk()) return;
   const open = force ?? !game.mapView;
   if (open === game.mapView) return;
   game.mapView = open;
@@ -4671,7 +4698,8 @@ function toggleMapView(force) {
   setInteractive(open);
   map.dragRotate.disable();
   $('mapBtn').classList.toggle('hidden', open);
-  $('checkBtn').classList.toggle('hidden', open);
+  if (game.phase === 'walk') $('checkBtn').classList.toggle('hidden', open);
+  $('mapCheck').classList.toggle('hidden', game.phase === 'roam');   // exploring: nothing to check
   $('travelCursor').classList.add('hidden');
   if (open) {
     game.usedMap = true;
@@ -4889,7 +4917,11 @@ const WORLD = {
   tram: { volume: 0.3, reach: 130, voices: 2, ref: 12 },
   bike: { volume: 0.2, reach: 26, voices: 2, ref: 4 },
   trees: { volume: 0.035, reach: 35, voices: 1, ref: 6 },
+  siren: { volume: 0.13, reach: 280, voices: 1, ref: 30 },   // heard from far off, like the real thing
 };
+// Fire trucks, ambulances and police cars run their siren some of the time: about a quarter of them at once, each
+// switching on or off every minute or two (all of them all the time would drown everything else).
+const SIREN_TYPES = new Set(['firetruck', 'ambulance', 'police']), SIREN_SHARE = 0.25;
 const WORLD_KIND = { car: 'car', van: 'car', taxi: 'car', police: 'car', ambulance: 'car', firetruck: 'bus', bus: 'bus',
   plow: 'bus', tram: 'tram', bike: 'bike' };
 const SPEED_OF_SOUND = 343, DOPPLER_BOOST = 4;
@@ -4967,6 +4999,16 @@ const WORLD_SYNTH = {
     }
     const seconds = d.length / rate;
     for (let t = 1.2; t < seconds - 0.3; t += 1 / 15) if ((t % 3) < 1.4) burst(d, Math.round(t * rate), rate, 0.01, 0.002, 6000, 0.55);
+  },
+  // A wail: a rising and falling tone (a little square, like a horn speaker), one sweep up and down per loop.
+  siren: (d, rate) => {
+    let ph = 0;
+    for (let i = 0; i < d.length; i++) {
+      const t = i / rate, hz = 650 + 750 * (0.5 - 0.5 * Math.cos(2 * Math.PI * t / 4));
+      ph += hz / rate;
+      const p = 2 * Math.PI * ph;
+      d[i] = Math.sin(p) + 0.3 * Math.sin(3 * p) + 0.12 * Math.sin(5 * p);
+    }
   },
   // Leaves: soft, low-mid noise (background, not a hiss) swelling and fading with the gusts.
   trees: (d, rate) => {
@@ -5060,7 +5102,7 @@ function updateWorldSound(traffic) {
   world.listener = [lx, ly];
   const [lvx, lvy] = world.velocity;
   // Moving sources: the nearest of each kind keep (or take) a voice.
-  const near = { car: [], bus: [], tram: [], bike: [] };
+  const near = { car: [], bus: [], tram: [], bike: [], siren: [] };
   for (const fleet of traffic?.fleets || []) {
     const kind = WORLD_KIND[fleet.type], spec = WORLD[kind];
     if (!kind) continue;
@@ -5068,6 +5110,9 @@ function updateWorldSound(traffic) {
       if (r.x == null) continue;
       const dx = r.x - lx, dy = r.y - ly;
       if (Math.abs(dx) < spec.reach && Math.abs(dy) < spec.reach && Math.hypot(dx, dy) < spec.reach) near[kind].push({ r, dx, dy, d: Math.hypot(dx, dy) });
+      if (!SIREN_TYPES.has(fleet.type)) continue;
+      if (!(now < r.sirenUntil)) { r.siren = Math.random() < SIREN_SHARE; r.sirenUntil = now + 60000 + Math.random() * 60000; }
+      if (r.siren && Math.hypot(dx, dy) < WORLD.siren.reach) near.siren.push({ r, dx, dy, d: Math.hypot(dx, dy) });
     }
   }
   for (const [kind, list] of Object.entries(near)) {
@@ -5341,6 +5386,7 @@ function animateWalk(path, ms) {
   const began = performance.now();
   return new Promise(done => {
     const step = now => {
+      if (game.phase === 'title') { done(); return; }   // left free exploring mid-walk: stop, don't fight the flight out
       let left = Math.min(1, (now - began) / ms) * total, i = 0;
       while (i < legs.length - 1 && left > legs[i]) left -= legs[i++];
       const a = path[i], b = path[i + 1], f = legs[i] ? Math.min(1, left / legs[i]) : 1;
@@ -5981,7 +6027,7 @@ async function openStats() {
   const maxCount = Math.max(1, ...buckets.map(([, count]) => Number(count)));
   for (const [bucket, count] of buckets) {
     const label = document.createElement('span'), bar = document.createElement('i'), total = document.createElement('span');
-    label.textContent = `${bucket}–${Math.min(1000, Number(bucket) + 99)}`;
+    label.textContent = `${bucket}–${Number(bucket) >= 900 ? 1000 : Number(bucket) + 99}`;
     bar.style.width = `${Math.max(2, Number(count) / maxCount * 100)}%`;
     total.textContent = count;
     histogram.append(label, bar, total);
@@ -6107,8 +6153,8 @@ function showTutorial(step) {
   $('tutText').textContent = text.replaceAll('{tap}', TOUCH ? 'Tap' : 'Click').replace('{checks}', checks);
   $('tutBack').classList.toggle('hidden', tutorialStep === 0);
   const last = tutorialStep === TUTORIAL.length - 1, fresh = !store.get(PRACTICE_SEEN);
-  $('tutNext').textContent = last ? (fresh ? 'Try a guided round' : 'Play') : 'Next';
-  if (last && fresh) $('tutText').textContent += ' New here? The guided round walks you through it on a real campus.';
+  $('tutNext').textContent = last ? 'Done' : 'Next';
+  if (last && fresh) $('tutText').textContent += ' New here? Try the guided round on the home screen: it walks you through it on a real campus.';
   hide('title'); show('tutorial');
   $('tutNext').focus();
 }
@@ -6117,9 +6163,8 @@ $('tutorialBtn').addEventListener('click', () => showTutorial(0));
 $('tutBack').addEventListener('click', () => showTutorial(tutorialStep - 1));
 $('tutNext').addEventListener('click', () => {
   if (tutorialStep < TUTORIAL.length - 1) return showTutorial(tutorialStep + 1);
-  const fresh = !store.get(PRACTICE_SEEN);
-  closeTutorial();
-  if (fresh) startRound(true); else play();
+  closeTutorial();   // the end of the guide goes back to the home screen; playing is the player's choice there
+  if (!store.get(PRACTICE_SEEN)) $('practiceBtn').focus();   // new players land on the guided round
 });
 $('tutClose').addEventListener('click', closeTutorial);
 
@@ -6884,7 +6929,7 @@ const localSaves = (() => {
       const bestScorePerCampus = {}, scoreHistogram = {};
       for (const r of rounds) {
         bestScorePerCampus[r.campusId] = Math.max(bestScorePerCampus[r.campusId] ?? 0, score(r));
-        const bucket = Math.min(1000, Math.floor(score(r) / 100) * 100);
+        const bucket = Math.min(900, Math.floor(score(r) / 100) * 100);   // a perfect 1000 is in 900-1000
         scoreHistogram[bucket] = (scoreHistogram[bucket] || 0) + 1;
       }
       const home = homeCampus() || pack.id;
@@ -7557,9 +7602,9 @@ function resetRound() { location.reload(); }
 
 // ---------- free exploring: walk and look around the campus, no round, no clock, no checks ----------
 const canWalk = () => game.phase === 'walk' || game.phase === 'roam';
-function startRoam() {
-  if (game.phase !== 'title') return;
-  const centre = map.getCenter(), here = [centre.lng, centre.lat];
+function startRoam(at) {
+  if (game.phase !== 'title' || !map) return;
+  const centre = map.getCenter(), here = at || [centre.lng, centre.lat];
   const start = isOpen(here) ? here : nearbyOpen(here, 250);
   if (!start) { $('loading').textContent = 'Could not find open ground to start on.'; return; }
   game.phase = 'roam';
@@ -7569,7 +7614,7 @@ function startRoam() {
   game.heading = openestHeading(start); game.camBearing = game.heading;
   $('roamHow').textContent = TOUCH ? 'Tap the ground for a pin, tap it again to walk. Drag to look around.'
     : 'Click the ground for a pin, click it again to walk. Right-drag or arrow keys to look around.';
-  show('roamBar'); show('compass');
+  show('roamBar'); show('compass'); show('mapBtn');
   drawAvatar();
   flyTo({ center: start, zoom: LOOK_ZOOM, pitch: 55, bearing: game.heading, duration: 2400 }).then(() => {
     if (game.phase === 'roam') lookAroundMode();
@@ -7589,18 +7634,47 @@ async function roamTo(to) {
     loopSound('walk');
     await animateWalk(path, Math.max(700, Math.min(2200, distOf(from, to) * 6)));
     stopLoop('walk');
+    if (game.phase !== 'roam') return;   // left mid-walk: the mascot is already gone
     game.pos = to; game.confirmedPos = to; game.lastPushed = to;
     game.heading = bearingOf(path.at(-2), to) || game.heading;
     game.camBearing = map.getBearing();
+    game.trail.push(...path.slice(1));   // the map shows where you've been
+    if (game.mapView) drawMapOverlays();
     drawAvatar();
-    settleMascot();
+    if (!game.mapView) settleMascot();
   } finally {
     game.travelling = false;
     placePreview();
   }
 }
-const leaveRoam = () => location.reload();   // a fresh title screen, as after quitting a round
-$('roamBtn').addEventListener('click', startRoam);
+/** Back to the home screen: the camera flies up and out over the campus, and the title floats back in. */
+function leaveRoam() {
+  if (game.phase !== 'roam') return;
+  if (game.mapView) toggleMapView(false);
+  game.phase = 'title';
+  game.keys = {}; game.preview = null; game.pos = null;   // no mascot: the street sounds fade with it
+  drawPin(); placePreview();
+  hide('roamBar'); hide('compass'); hide('mapBtn');
+  for (const id of [...sounds.loops.keys()]) stopLoop(id, 0.6);
+  map.getSource('avatar')?.setData(fc([]));
+  const layer = scene3d.layer;
+  if (layer) {
+    for (const old of [...layer.avatarShadow.children]) { old.geometry.dispose(); layer.avatarShadow.remove(old); }
+    if (layer.avatarOutline) layer.avatarOutline.visible = false;
+  }
+  setInteractive(false); map.setMaxBounds(null);
+  sound('campus-fly');
+  flyTo({ center: ORIGIN, ...CAMPUS_VIEW, bearing: -20, duration: 2600 }).then(() => {
+    if (game.phase !== 'title') return;
+    $('title').classList.remove('hidden'); game.orbiting = true;
+  });
+}
+// Clicking the campus behind the title screen (not its buttons or card) starts exploring where you clicked.
+$('title').addEventListener('click', e => {
+  if (game.phase !== 'title' || e.target.closest('button, a, input, select, label, nav, .card, .titleTop, #campusChoice')) return;
+  const p = map.unproject([e.clientX, e.clientY]);
+  startRoam([p.lng, p.lat]);
+});
 $('roamBack').addEventListener('click', leaveRoam);
 
 // ---------- loop ----------
@@ -7914,7 +7988,11 @@ addEventListener('keydown', e => {
     return;
   }
   if (e.code === 'Escape' && game.picking) { closeCanada(); return; }
-  if (e.code === 'Escape' && game.phase === 'roam') { e.preventDefault(); leaveRoam(); return; }
+  if (game.phase === 'roam') {
+    if (e.code === 'Escape') { e.preventDefault(); if (game.mapView) toggleMapView(false); else leaveRoam(); return; }
+    if (e.code === 'KeyM' && !e.repeat) { toggleMapView(); e.preventDefault(); return; }
+    if (game.mapView) return;
+  }
   if (e.code === 'Enter' && game.phase === 'title' && $('tutorial').classList.contains('hidden')) { play(); return; }
   if (game.phase === 'walk') {
     if (e.code === 'KeyM' && !e.repeat) { toggleMapView(); e.preventDefault(); return; }
