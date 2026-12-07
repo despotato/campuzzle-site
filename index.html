@@ -538,7 +538,14 @@
   #title button.link, #title #campusChoice button { background: none; border: 0; box-shadow: none; padding: 4px 2px; color: var(--paper);
     text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #fff8e766; font-size: calc(12px * var(--ts)); }
   #title button.link:hover { color: var(--gold); text-decoration-color: currentColor; }
-  #title #practiceBtn.pulse { color: var(--gold); animation: none; }
+  /* New players: the guided practice is a glowing gold pill right under Start, not a quiet link. */
+  #title #practiceBtn.pulse { display: inline-flex; align-items: center; gap: 8px; padding: 9px 18px; opacity: 1; color: var(--gold);
+    background: #14172bdd; border: 3px solid var(--gold); border-radius: 999px; box-shadow: 0 3px 0 var(--ink), 0 0 0 0 #ffd23f88;
+    text-decoration: none; animation: practiceGlow 1.8s ease-in-out infinite; }
+  #title #practiceBtn.pulse::before { content: '▶'; font-size: .8em; }
+  #title #practiceBtn.pulse:hover { transform: translateY(-1px); }
+  @keyframes practiceGlow { 50% { box-shadow: 0 3px 0 var(--ink), 0 0 0 7px #ffd23f40; } }
+  @media (prefers-reduced-motion: reduce) { #title #practiceBtn.pulse { animation: none; } }
   #title.leaving .titleTop { animation: titleLeaveUp .5s ease-in both; }
   #title.leaving .titleBottom { animation: titleLeaveDown .5s ease-in both; }
   #title.leaving .titleIcons { animation: titleFade .3s reverse both; }
@@ -6655,7 +6662,7 @@ function markPractice() {
   const fresh = !store.get(PRACTICE_SEEN);
   $('practiceBtn').classList.toggle('secondary', !fresh);
   $('practiceBtn').classList.toggle('pulse', fresh);
-  $('practiceBtn').textContent = fresh ? 'New here? Try a guided practice round' : 'Guided practice';
+  $('practiceBtn').textContent = fresh ? 'New here? Try a guided round' : 'Guided practice';
   $('practiceBtn').title = fresh ? 'New here? A guided round, step by step' : 'A guided round, step by step';
 }
 markPractice();
