@@ -2584,7 +2584,9 @@ const TRAFFIC = {
   dal: { bus: ['#f4f4f4', '#00205b'], extras: ['ambulance'], bikes: 0.7 },
   mun: { bus: ['#f4f4f4', '#1c3f94'], extras: ['ambulance'], bikes: 0.3 },
 };
-const CAR_COLOURS = ['#d8d8d8', '#2b2e36', '#8c9097', '#f2f2f2', '#7a1f24', '#284b7a', '#3c3f45', '#b9a27a', '#4d6b4a', '#c7c9cc'];
+// Bright, toy-like paint (a few whites and silvers so it still reads as a street).
+const CAR_COLOURS = ['#ff4d4d', '#ff8a1f', '#ffd23f', '#3ddc84', '#1fb5ff', '#3b6cff', '#9b5cff', '#ff5fa2', '#00c2a8', '#ff6f3c',
+  '#a6e22e', '#ffffff', '#f2f2f2', '#c7ccd4', '#5ad1ff', '#ffb3c7'];
 
 /** Blocky vehicle models, long axis along +y; white parts take the instance colour, the rest keep their own. */
 function vehicleGeometry(type, livery) {
@@ -2735,9 +2737,104 @@ function buildTraffic() {
   if (snowy) add('plow', '#ffffff', mains.length ? mains : roads, 2, 6, 2.0);
   const bikeCount = Math.min(40, (paths.reduce((n, l) => n + l.len, 0) / 80 + roadLen / 400) * cfg.bikes) * budget * (snowy ? 0.25 : 1);
   add('bike', 'shirt', paths.length ? [...paths, ...roads] : roads, bikeCount, 4.5, 3.6);
+  if (layer.furniture) layer.scene.remove(layer.furniture);
+  try { layer.scene.add(layer.furniture = buildStreetFurniture(roads, mains)); } catch (error) { console.warn('street furniture', error); }
   layer.traffic = { fleets };
   return true;
 }
+/**
+ * Traffic lights and stop signs where streets cross (found from the street lines: places where two streets running in
+ * clearly different directions pass within a few metres). Crossings on a main road (bus routes) or with three or
+ * more arms get lights on two corners; the rest get stop signs. Drawing only.
+ */
+function buildStreetFurniture(roads, mains) {
+  const group = new THREE.Group(), reach = campusReach();
+  const inView = p => Math.hypot(p[0] - reach.x, p[1] - reach.y) < reach.r + 150;
+  const grid = new Map(), CELLS = 5;
+  [...roads.map(l => ({ l, main: false })), ...mains.map(l => ({ l, main: true }))].forEach(({ l, main }, id) => {
+    for (let i = 1; i < l.pts.length; i++) {
+      const a = l.pts[i - 1], b = l.pts[i], ang = Math.atan2(b[1] - a[1], b[0] - a[0]);
+      const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 3));
+      for (let k = 0; k <= steps; k++) {
+        const p = [a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps];
+        const key = `${Math.round(p[0] / CELLS)},${Math.round(p[1] / CELLS)}`;
+        if (!grid.has(key)) grid.set(key, []);
+        grid.get(key).push({ id, ang, p, main });
+      }
+    }
+  });
+  const crossings = [];
+  for (const hits of grid.values()) {
+    const ids = new Map();
+    for (const h of hits) if (!ids.has(h.id)) ids.set(h.id, h);
+    if (ids.size < 2) continue;
+    const arms = [...ids.values()];
+    let pair = null;   // two streets crossing at a real angle (not one street drawn twice)
+    for (let i = 0; i < arms.length && !pair; i++) for (let j = i + 1; j < arms.length && !pair; j++) {
+      const d = Math.abs(Math.sin(arms[i].ang - arms[j].ang));
+      if (d > 0.6) pair = [arms[i], arms[j]];
+    }
+    if (!pair) continue;
+    const c = [(pair[0].p[0] + pair[1].p[0]) / 2, (pair[0].p[1] + pair[1].p[1]) / 2];
+    if (!inView(c)) continue;
+    const near = crossings.find(x => Math.hypot(x.c[0] - c[0], x.c[1] - c[1]) < 22);
+    if (near) { near.arms = Math.max(near.arms, arms.length); near.main ||= arms.some(a => a.main); continue; }
+    crossings.push({ c, u: pair[0].ang, v: pair[1].ang, arms: arms.length, main: arms.some(a => a.main) });
+  }
+  const pole = '#5b616b', lights = [], signs = [];
+  for (const x of crossings) {
+    const big = x.main || x.arms >= 3;
+    if (big && lights.length >= 80) continue;
+    if (!big && signs.length >= 120) continue;
+    // Corners: out along both streets' diagonals, 7 m from the middle; two opposite corners.
+    for (const side of big ? [1, -1] : [1]) {
+      const du = [Math.cos(x.u), Math.sin(x.u)], dv = [Math.cos(x.v), Math.sin(x.v)];
+      const corner = [x.c[0] + (du[0] + dv[0]) * 5 * side, x.c[1] + (du[1] + dv[1]) * 5 * side];
+      // Faces traffic coming along street u towards the crossing; lights alternate between the two streets.
+      (big ? lights : signs).push({ at: corner, yaw: x.u + (side > 0 ? Math.PI / 2 : -Math.PI / 2), axis: side > 0 ? 0 : 1,
+        offset: (x.c[0] * 7 + x.c[1] * 13) % 9 });
+    }
+  }
+  const TEMP = new THREE.Matrix4(), Q = new THREE.Quaternion(), UP = new THREE.Vector3(0, 0, 1), ONE = new THREE.Vector3(1, 1, 1);
+  const instanced = (geometry, list, material) => {
+    if (!list.length) return null;
+    const mesh = new THREE.InstancedMesh(geometry, material || withLook(new THREE.MeshBasicMaterial({ vertexColors: true })), list.length);
+    list.forEach((it, i) => mesh.setMatrixAt(i, TEMP.compose(new THREE.Vector3(it.at[0], it.at[1], 0), Q.setFromAxisAngle(UP, it.yaw), ONE)));
+    mesh.castShadow = true; mesh.frustumCulled = false;
+    group.add(mesh);
+    return mesh;
+  };
+  // A pole with an arm reaching over the road, a yellow-backed signal head on it.
+  instanced(blockGeometry([[0.22, 0.22, 5.2, 0, 0, 0, pole], [0.14, 3.2, 0.14, 0, 1.6, 5.0, pole], [0.5, 0.5, 0.2, 0, 0, 0, '#7d838c'],
+    [0.56, 0.42, 1.36, 0, 3.0, 3.7, '#ffd23f'], [0.46, 0.46, 1.16, 0, 3.0, 3.8, '#22252b']]), lights);
+  instanced(blockGeometry([[0.1, 0.1, 2.4, 0, 0, 0, pole], [0.78, 0.06, 0.78, 0, 0.06, 2.1, '#d7262f'], [0.56, 0.07, 0.14, 0, 0.06, 2.42, '#ffffff'],
+    [0.32, 0.07, 0.56, 0, 0.06, 2.21, '#d7262f']]), signs);
+  // Bulbs: one mesh per colour; each frame step sets which are lit (bright) or off (dark).
+  const bulbs = ['#ff3b30', '#ffcc00', '#34e05a'].map((colour, k) => {
+    // Both faces lit, so a light reads from either direction along the street.
+    const geometry = blockGeometry([[0.32, 0.06, 0.3, 0, 2.75, 4.6 - k * 0.36, '#ffffff'], [0.32, 0.06, 0.3, 0, 3.25, 4.6 - k * 0.36, '#ffffff']]);
+    const mesh = instanced(geometry, lights, new THREE.MeshBasicMaterial({ vertexColors: true }));
+    if (mesh) { mesh.castShadow = false; mesh.userData.colour = new THREE.Color(colour); }
+    return mesh;
+  });
+  group.userData = { lights, bulbs, state: [] };
+  return group;
+}
+/** Cycles the lights: green 9 s, yellow 3 s, red 12 s; the cross street runs the other half of the cycle. */
+function updateStreetFurniture(group, seconds) {
+  const { lights, bulbs } = group?.userData || {};
+  if (!lights?.length || !bulbs[0]) return;
+  const dark = new THREE.Color(), lit = new THREE.Color();
+  let changed = false;
+  lights.forEach((l, i) => {
+    const t = (seconds + l.offset + (l.axis ? 12 : 0)) % 24, on = t < 9 ? 2 : t < 12 ? 1 : 0;
+    if (group.userData.state[i] === on) return;
+    group.userData.state[i] = on; changed = true;
+    bulbs.forEach((mesh, k) => mesh.setColorAt(i, k === on ? lit.copy(mesh.userData.colour) : dark.copy(mesh.userData.colour).multiplyScalar(0.22)));
+  });
+  if (changed) for (const mesh of bulbs) mesh.instanceColor.needsUpdate = true;
+}
+
 /** Drives every vehicle along its street on the right-hand side, fading in and out at the street's ends. */
 const TRAFFIC_TEMP = {};
 function updateTraffic(seconds) {
@@ -3308,6 +3405,7 @@ function buildingLayer() {
       const seconds = performance.now() / 1000;
       updateStudents(seconds);
       updateTraffic(seconds);
+      updateStreetFurniture(this.furniture, seconds);
       SWAY.time.value = seconds;
       updateConstruction(this.construction, seconds);
       // Camera position in local metres: the eye is where the projection sends w to 0 (clip-space direction 0,0,1,0).
@@ -3621,6 +3719,38 @@ function placeCheckLabels() {
 }
 
 let constructionNamed = null;   // construction projects with names, labelled like buildings (filled once)
+/** Where a point `z` metres above `lngLat` lands on screen, through the 3D camera (null behind it). */
+const LABEL_V = new THREE.Vector4();
+function labelScreen(lngLat, z, width, height) {
+  const cam = scene3d.layer?.camera;
+  if (!cam) return null;
+  const [x, y] = toLocal(lngLat);
+  LABEL_V.set(x, y, z, 1).applyMatrix4(cam.projectionMatrix);
+  if (LABEL_V.w <= 0) return null;
+  return { x: (LABEL_V.x / LABEL_V.w + 1) / 2 * width, y: (1 - LABEL_V.y / LABEL_V.w) / 2 * height };
+}
+/** Is a building's roof hidden from the camera by another building, or lost in the haze? (Cached a few times a second.) */
+const labelHidden = new Map();
+function labelOccluded(b, now) {
+  const seen = labelHidden.get(b.id);
+  if (seen && now - seen.at < 250) return seen.hidden;
+  let hidden = false;
+  const eye = PARALLAX_EYE.value, [x, y] = toLocal(b.center), top = (b.height || 5) + 1;
+  const reach = campusReach();
+  if (LOOK.hazeNear == null && Math.hypot(x - reach.x, y - reach.y) > reach.r + 200) hidden = true;   // in the haze
+  else if (grid.top != null) {
+    const ox = (ORIGIN[0] - grid.west) * M_LON, oy = (ORIGIN[1] - grid.south) * M_LAT;
+    const dx = eye.x - x, dy = eye.y - y, dz = eye.z - top, len = Math.hypot(dx, dy, dz) || 1;
+    const rise = dz / len;
+    // March from just off the roof towards the camera until past the tallest roof (or 600 m).
+    const limit = Math.min(len, rise > 1e-3 ? (grid.top - top) / rise : 600, 600);
+    for (let d = 6; d <= limit; d += 3) {
+      if (solidAt(x + ox + dx / len * d, y + oy + dy / len * d, top + dz / len * d)) { hidden = true; break; }
+    }
+  }
+  labelHidden.set(b.id, { at: now, hidden });
+  return hidden;
+}
 function placeLabels() {
   placeCheckLabels();
   placePreview();
@@ -3644,10 +3774,19 @@ function placeLabels() {
     const candidates = pool.map(b => ({ b, d: distOf(b.center, here) + (b.category ? 0 : 400) }))
       .filter(x => x.d < reach).sort((a, b) => a.d - b.d);
     const placed = [];
+    const now = performance.now(), solid = !game.mapView && scene3d.layer?.camera;
     for (const { b } of candidates) {
       if (used >= limit) break;
-      const p = map.project(b.center);
-      const y = p.y - b.height * ppm * Math.sin(pitch) - (game.mapView ? -8 : 6);
+      // In 3D: the roof's true screen position, and no label for a building you can't see. The map: beside the dot.
+      let p, y;
+      if (solid) {
+        p = labelScreen(b.center, (b.height || 5) + 1, width, height);
+        if (!p || labelOccluded(b, now)) continue;
+        y = p.y - 6;
+      } else {
+        p = map.project(b.center);
+        y = p.y - b.height * ppm * Math.sin(pitch) - (game.mapView ? -8 : 6);
+      }
       if (p.x < -50 || p.x > width + 50 || y < 20 || y > height - 10) continue;
       const text = labelOf(b), w = text.length * 7.2 + 12, h = 16;
       const rect = [p.x - w / 2, y - h, p.x + w / 2, y];
