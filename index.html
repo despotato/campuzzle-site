@@ -747,6 +747,7 @@
 
 <div id="hud" class="panel hidden" aria-live="polite">
   <div id="stages"><b id="stage1" class="on">1. Find the zone</b>→<b id="stage2">2. Guess the place</b></div>
+  <div class="row"><span>Distance</span><b id="dist">0 m</b></div>
   <div class="row"><span>Time</span><b id="time">00:00</b></div>
   <div class="row"><span>Checks</span><span id="pips"></span></div>
 </div>
@@ -6243,6 +6244,9 @@ async function openStats() {
     ['Average score', stats.averageScore],
     ['Best score', stats.bestScore],
     ['Average checks saved', stats.averageRouteEfficiency + '%'],
+    ['Total walked', stats.totalMetresWalked >= 1000 ? (stats.totalMetresWalked / 1000).toFixed(1) + ' km' : (stats.totalMetresWalked || 0) + ' m'],
+    ['Average time to zone', stats.averageSecondsToZone ? clock(stats.averageSecondsToZone) : '—'],
+    ['Fastest to a zone', stats.fastestSecondsToZone ? clock(stats.fastestSecondsToZone) : '—'],
     ['Favourite hint', stats.favouriteHintLevel],
     ['Current daily streak', stats.currentDailyStreak + ' days'],
     ['Longest daily streak', stats.longestDailyStreak + ' days'],
@@ -7182,9 +7186,13 @@ const localSaves = (() => {
       const today = campusDate();
       let anchor = days.has(today) ? today : dayOf(today, -1), current = 0;
       while (days.has(anchor)) { current++; anchor = dayOf(anchor, -1); }
+      const times = rounds.map(r => r.result.secondsToZone).filter(t => t != null);
       return { type: 'stats', roundsPlayed: n, winRate: n ? Math.round(rounds.filter(r => r.result.won).length / n * 100) : 0,
         averageScore: Math.round(mean(rounds.map(score))), bestScore: Math.max(0, ...rounds.map(score)),
         averageRouteEfficiency: Math.round(mean(rounds.map(r => r.result.score?.efficiency ?? 0))), favouriteHintLevel: favourite,
+        // Mirrors PlayerRecord: walking and time are for interest only; times count rounds that found the zone.
+        totalMetresWalked: Math.round(rounds.reduce((n, r) => n + (r.result.metresWalked || 0), 0)),
+        averageSecondsToZone: Math.round(mean(times)), fastestSecondsToZone: times.length ? Math.min(...times) : 0,
         bestScorePerCampus, currentDailyStreak: current, longestDailyStreak: longest, scoreHistogram };
     },
   };
@@ -7996,6 +8004,7 @@ function renderHud() {
   const key = [dist, time, total, game.checkCount, game.checksLeft > 0, game.phase].join('|');
   if (key === hudShown && pips.childElementCount === total) return;
   hudShown = key;
+  $('dist').textContent = dist;   // shown for interest; the score counts only checks
   $('time').textContent = time;
   if (pips.childElementCount !== total) pips.innerHTML = '<i></i>'.repeat(total);
   [...pips.children].forEach((pip, i) => pip.classList.toggle('used', i < game.checkCount));
@@ -8398,10 +8407,9 @@ function shareText(r) {
   const misses = Math.max(0, r.guessesUsed - (r.won ? 1 : 0));
   const guesses = '❌'.repeat(misses) + (r.won ? '✅' : '');
   const verdict = !r.won ? 'it got away…' : r.guessesUsed === 1 ? 'first try!!' : `got it in ${r.guessesUsed}!`;
-  const km = r.metresWalked >= 1000 ? `${(r.metresWalked / 1000).toFixed(1)} km` : `${Math.max(0, r.metresWalked || 0)} m`;
   const badges = (game.shownBadges || []).map(a => `${ACHIEVEMENTS.find(x => x.id === a.id)?.share || '🏅'} ${a.title}`).join(' · ');
   return [`${mascot} Campuzzle · ${campus}`, `📅 ${when}`, `${vibe} ${total} pts · ${hint}`,
-    `🌡️ ${r.checks.map(c => heat[c.heat] || '⬜').join('') || '—'}`, `🎯 ${guesses} ${verdict}`, `👟 ${km} walked`,
+    `🌡️ ${r.checks.map(c => heat[c.heat] || '⬜').join('') || '—'}`, `🎯 ${guesses} ${verdict}`,
     ...(badges ? [badges] : []), location.origin + location.pathname].join('\n');
 }
 $('shareBtn').addEventListener('click', async () => {
