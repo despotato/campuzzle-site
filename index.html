@@ -4993,14 +4993,14 @@ const pitchFor = zoom => 50 + (zoom - ZOOM_MIN) * 4;
 // A slot plays sounds/<id>.mp3 if it exists and stays silent if not, so the game works with any, all or none of them.
 // Volumes live here so the mix can be tuned in one place.
 const SOUNDS = {
-  'ui-click': 0.35, 'ui-hover': 0.15, 'ui-select': 0.45, 'picker-open': 0.5, 'campus-fly': 0.35, 'round-start': 0.7,
+  'ui-click': 0.35, 'ui-hover': 0.15, 'ui-select': 0.45, 'picker-open': 0.5, 'campus-fly': 0.2, 'round-start': 0.7,
   'pin-drop': 0.3, 'walk': 0.45, 'arrive': 0.5, 'blocked': 0.45, 'map-open': 0.45, 'map-close': 0.4, 'replay': 0.55,
   'check-hot': 0.75, 'check-warm': 0.7, 'check-cool': 0.7, 'check-cold': 0.7, 'trend-warmer': 0.55, 'trend-colder': 0.55,
   'direction': 0.55, 'last-check': 0.6, 'final-search-armed': 0.6, 'zone-found': 0.9, 'hint-flip': 0.55,
   'guess-wrong': 0.6, 'guess-right': 0.95, 'round-lost': 0.7, 'results': 0.6, 'achievement': 0.75,
   'photo-open': 0.45, 'photo-close': 0.4, 'coach-step': 0.4,
-  'ambience-day': 0.22, 'ambience-evening': 0.22, 'ambience-night': 0.15,
-  'ambience-rain': 0.25, 'ambience-snow': 0.2, 'ambience-wind': 0.22, 'thunder': 0.6, 'menu-music': 0.4,
+  'ambience-day': 0.13, 'ambience-evening': 0.13, 'ambience-night': 0.09,
+  'ambience-rain': 0.15, 'ambience-snow': 0.12, 'ambience-wind': 0.13, 'thunder': 0.6, 'menu-music': 0.4,
 };
 const sounds = { ctx: null, buffers: new Map(), loops: new Map(), buses: null };
 // Two volume controls (Settings): effects, and background (ambience, weather, and the street sounds around you).
