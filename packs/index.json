@@ -287,6 +287,19 @@
         -97.1325,
         49.8095
       ]
+    },
+    {
+      "id": "harvard",
+      "name": "Harvard University — Cambridge",
+      "short": "Harvard",
+      "file": "harvard.json",
+      "timezone": "America/New_York",
+      "region": "Massachusetts",
+      "country": "US",
+      "center": [
+        -71.1175,
+        42.3735
+      ]
     }
   ]
 }
