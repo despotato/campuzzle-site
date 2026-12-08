@@ -219,6 +219,8 @@
   #settings .inline { display: flex; align-items: center; gap: 10px; flex-direction: row; width: 100%; }
   #settings .inline input[type=range] { flex: 1; min-width: 0; }
   #settings .setSub { font-size: calc(9px * var(--ts)); opacity: .6; line-height: 1.4; }
+  #settings select { font: inherit; font-size: calc(11px * var(--ts)); color: var(--paper); background: #14172b;
+    border: 2px solid #fff8e766; padding: 6px 8px; max-width: 100%; }
   #settings .seg button { padding: 7px 12px; }
   #settings .setCredit { margin: 10px 0 0; font-size: calc(9px * var(--ts)); opacity: .5; text-align: center; }
   #settings .setDone { display: block; width: 100%; margin-top: 14px; }
@@ -906,6 +908,9 @@
       <div class="setCtl inline"><input type="range" id="textSize" min="1" max="1.75" step="0.05" value="1"><small id="textSizeValue">100%</small></div></div>
     <div class="setRow"><label class="label" for="camSens">Camera sensitivity</label>
       <div class="setCtl inline"><input type="range" id="camSens" min="0.25" max="2" step="0.05" value="1"><small id="camSensValue">100%</small></div></div>
+    <div class="setRow"><label class="label" for="units">Units</label>
+      <div class="setCtl"><select id="units"><option value="auto">Auto (by campus)</option><option value="metric">Metric (°C, m)</option>
+        <option value="imperial">Imperial (°F, ft)</option></select><small class="setSub">Auto: °F and feet on US campuses</small></div></div>
     <div class="setRow"><span class="label">Sound</span>
       <div class="setCtl"><button class="secondary soundToggle" data-sfx type="button">🔊 Sound on</button></div></div>
     <div class="setRow"><label class="label" for="volFx">Effects volume</label>
@@ -1190,7 +1195,7 @@ function chooseLook(setting, lat, lon) {
 }
 
 // ---------- weather and seasons (presentation only: no rule reads them) ----------
-// The season follows today's date (every campus is in Canada): fresh spring greens, summer, autumn reds and golds,
+// The season follows today's date (northern hemisphere; a mild-climate campus has no snowy winter, see campusInfo): fresh spring greens, summer, autumn reds and golds,
 // winter's bare trees. The weather is the campus's real current weather from Open-Meteo (free, no key; only the
 // campus's coordinates are sent; cached for 15 minutes). It always decides whether snow lies on the ground; with
 // Light on Live it also greys the sky, brings fog or haze, and makes it rain or snow (a storm adds lightning).
@@ -4728,17 +4733,17 @@ async function doCheck() {
       toast('NOT HERE', 'cold', 'The zone was elsewhere.');
       if (b.result) finish(b.result, b.saveError);
     } else {
-      const delta = b.change == null ? '' : ` ${b.change > 0 ? '▲ +' : b.change < 0 ? '▼ ' : '■ '}${b.change}°`;
-      addCheckMarker(b.point, b.heat, b.number, `${b.temperature}°`, b.direction, b.temperature);
+      const delta = b.change == null ? '' : ` ${b.change > 0 ? '▲ +' : b.change < 0 ? '▼ ' : '■ '}${degreeChange(b.change)}°`;
+      addCheckMarker(b.point, b.heat, b.number, `${degrees(b.temperature)}°`, b.direction, b.temperature);
       pulse(b.point, HEAT_COLORS[b.heat], 6, 45, 650, 6);
       sound('check-' + b.heat);
       if (b.trend === 'warmer' || b.trend === 'colder') setTimeout(() => sound('trend-' + b.trend), 350);
       if (b.direction) setTimeout(() => sound('direction'), 450);
       if (b.checksRemaining === 0) setTimeout(() => sound('last-check'), 700);
-      toast(checkHeadline(b), b.heat, `#${b.number} · ${b.temperature}°C${delta}` + (b.checksRemaining === 0 ? ' · No checks left: your next search is final' : ''));
+      toast(checkHeadline(b), b.heat, `#${b.number} · ${tempText(b.temperature)}${delta}` + (b.checksRemaining === 0 ? ' · No checks left: your next search is final' : ''));
       flashVignette(HEAT_COLORS[b.heat]);
       li.style.color = HEAT_COLORS[b.heat];
-      li.textContent = `#${b.number} ${checkHeadline(b)} · ${b.temperature}°C${delta}`;
+      li.textContent = `#${b.number} ${checkHeadline(b)} · ${tempText(b.temperature)}${delta}`;
       if (b.direction) { setCompassHint(b.direction); setTimeout(() => openRadar(b.direction), 900); }
       coachEvent('checked', b);
     }
@@ -5820,20 +5825,22 @@ function orbit(centre) {
 async function fillResults(r, saveError) {
   $('modeLabel').textContent = game.mode === 'daily' ? `Daily · ${game.date} · ${$('campusName').textContent}`
     : game.mode === 'practice' ? 'Practice · not saved' : 'Unlimited';
-  const fmt = m => m >= 1000 ? (m / 1000).toFixed(2) + ' km' : m + ' m';
+  const fmt = m => distText(m);
   $('outcome').textContent = r.won ? `Identified in ${r.guessesUsed} ${r.guessesUsed === 1 ? 'guess' : 'guesses'}`
     : r.secondsToZone == null ? (r.score.nearMiss ? 'Ahh almost almost' : 'Zone not found') : 'Out of guesses';
   $('targetName').textContent = r.target.name;
   $('targetCat').textContent = r.target.category;
-  const sc = r.score, ordinal = ['1st', '2nd', '3rd'][r.guessesUsed - 1];
+  const sc = r.score, ordinal = ['1st', '2nd', '3rd'][r.guessesUsed - 1], legacy = sc.route > 100;
   const lines = [
-    ['Zone found', r.secondsToZone == null ? 'Zone not found' : `Found with ${r.checksUsed} ${r.checksUsed === 1 ? 'check' : 'checks'}`, sc.route],
+    // Rounds saved before checks replaced distance (Dec 2026) kept their scores: up to 400 for the route, 100 for checks.
+    legacy ? ['Route efficiency', r.secondsToZone == null ? 'Zone not found' : `${sc.efficiency}% efficient (scored before checks replaced distance)`, sc.route]
+      : ['Zone found', r.secondsToZone == null ? 'Zone not found' : `Found with ${r.checksUsed} ${r.checksUsed === 1 ? 'check' : 'checks'}`, sc.route],
     ['Identification', r.won ? `Correct on the ${ordinal} guess` : 'Not identified', sc.guess],
     ['Hint bonus', r.hintLevel ? `${r.hintLevel[0].toUpperCase() + r.hintLevel.slice(1)} hint ×${sc.multiplier}` : 'No hint', sc.hintBonus],
     ['Checks saved', r.secondsToZone == null ? 'Zone not found' : `${Math.max(0, (game.checksTotal || 6) - r.checksUsed)} of ${(game.checksTotal || 6) - 1} saveable (the finding check is free)`, sc.checkBonus],
   ];
   if (r.secondsToZone == null) lines.push(['Near miss', r.metresShort == null ? 'No checks made'
-    : `Closest check was ${r.metresShort} m short of the zone (points within 150 m)`, sc.nearMiss || 0]);
+    : `Closest check was ${distText(r.metresShort)} short of the zone (points within ${distText(150)})`, sc.nearMiss || 0]);
   showBadges(game.mode === 'practice' ? [] : r.achievements || []);   // practice badges aren't kept
   $('shareBtn').classList.toggle('hidden', game.mode === 'practice');
   $('againBtn').classList.toggle('hidden', game.mode === 'practice');   // the coach offers the real round instead
@@ -6244,7 +6251,7 @@ async function openStats() {
     ['Average score', stats.averageScore],
     ['Best score', stats.bestScore],
     ['Average checks saved', stats.averageRouteEfficiency + '%'],
-    ['Total walked', stats.totalMetresWalked >= 1000 ? (stats.totalMetresWalked / 1000).toFixed(1) + ' km' : (stats.totalMetresWalked || 0) + ' m'],
+    ['Total walked', distText(stats.totalMetresWalked, 1)],
     ['Average time to zone', stats.averageSecondsToZone ? clock(stats.averageSecondsToZone) : '—'],
     ['Fastest to a zone', stats.fastestSecondsToZone ? clock(stats.fastestSecondsToZone) : '—'],
     ['Favourite hint', stats.favouriteHintLevel],
@@ -6317,7 +6324,7 @@ function alongLine(points, share) {
   }
   return points[points.length - 1];
 }
-const fmtDistance = m => m >= 1000 ? (m / 1000).toFixed(2) + ' km' : Math.round(m) + ' m';
+const fmtDistance = m => distText(m);
 let replayMarkers = [];
 $('legendBack').addEventListener('click', () => { hide('legend'); show('results'); });
 /**
@@ -7274,7 +7281,23 @@ for (const [kind, ids] of Object.entries(VOLUME_SLIDERS)) {
   }
 }
 $('camSens').addEventListener('input', e => store.set('camSens', setCamSens(e.target.value)));
+$('units').value = store.get('units') || 'auto';
+$('units').addEventListener('change', e => { store.set('units', e.target.value); hudShown = null; });
 let campusIndex = [], chosenMode = store.get('mode') || 'daily', difficultyOptions = [];
+const campusInfo = () => campusIndex.find(c => c.id === pack?.id);
+// ---------- units: Auto (imperial on US campuses, metric elsewhere), Metric or Imperial (Settings) ----------
+const imperial = () => { const u = store.get('units') || 'auto'; return u === 'imperial' || (u === 'auto' && campusInfo()?.country === 'US'); };
+/** A temperature in °C (the game's scale) in the player's unit, as a number; changes scale without the offset. */
+const degrees = c => imperial() ? Math.round(c * 9 / 5 + 32) : c;
+const degreeChange = d => imperial() ? Math.round(d * 9 / 5 * 10) / 10 : d;
+const tempText = c => `${degrees(c)}°${imperial() ? 'F' : 'C'}`;
+/** A distance in metres: m / km, or ft / mi. */
+function distText(m, digits = 2) {
+  m = Math.max(0, m || 0);
+  if (!imperial()) return m >= 1000 ? (m / 1000).toFixed(digits) + ' km' : Math.round(m) + ' m';
+  const feet = m * 3.28084;
+  return feet < 1000 ? Math.round(feet) + ' ft' : (m / 1609.344).toFixed(digits) + ' mi';
+}
 /** The player's home university: what the game opens on (and the daily they play) unless they visit another. */
 const homeCampus = () => store.get('home') || store.get('campus');   // 'campus' = the older single setting
 /** Today's date on the campus clock (the daily changes at local midnight). */
@@ -7315,7 +7338,7 @@ function storedDailyResult() {
 }
 
 /**
- * Full-screen university picker on the game map itself: the camera pulls out to Canada, every campus is a labelled
+ * Full-screen university picker on the game map itself: the camera pulls out over North America, every campus is a labelled
  * dot, you drag and scroll like any map, and clicking one flies the camera down into that campus before it loads.
  */
 function addCampusLayers() {
@@ -7358,7 +7381,7 @@ const CAMPUS_VIEW = { zoom: 15.6, pitch: 60 };
  */
 function showCanada(mode = 'visit', firstVisit = false) {
   if (game.phase !== 'title' || game.picking) return;
-  sound('campus-fly');   // the flight out to Canada (picker-open is still unrecorded, and this is a flight too)
+  sound('campus-fly');   // the flight out to the map (picker-open is still unrecorded, and this is a flight too)
   game.picking = true; game.orbiting = false; game.firstPick = firstVisit; game.pickMode = mode;
   $('pickerTitle').textContent = mode === 'home' ? (firstVisit ? 'Welcome! Pick your home university' : 'Pick your home university')
     : 'Visit another campus';
@@ -7375,7 +7398,7 @@ function showCanada(mode = 'visit', firstVisit = false) {
   map.setLayoutProperty('campus-dots', 'visibility', 'visible');
   for (const pin of game.campusPins) pin.addTo(map);
   setInteractive(true); map.setMaxBounds(null);
-  // Frame every campus, so a narrow phone screen shows Victoria to St. John's too.
+  // Frame every campus (Canada and the US on one map), so a narrow phone screen still shows them all.
   const placed = campusIndex.filter(c => c.center);
   const lons = placed.map(c => c.center[0]), lats = placed.map(c => c.center[1]);
   const canada = () => {   // measured at the current window size, so a re-aimed flight still frames it
@@ -7397,7 +7420,7 @@ function pickNearest(quiet = false) {
     const here = [coords.longitude, coords.latitude], km = c => Math.hypot((c.center[0] - here[0]) * Math.cos(here[1] * Math.PI / 180), c.center[1] - here[1]) * 111;
     const nearest = campusIndex.filter(c => c.center).sort((a, b) => km(a) - km(b))[0];
     if (!nearest) return;
-    toast('NEAREST CAMPUS', 'warm', `${nearest.short || nearest.name}, about ${Math.max(1, Math.round(km(nearest)))} km away`);
+    toast('NEAREST CAMPUS', 'warm', `${nearest.short || nearest.name}, about ${imperial() ? Math.max(1, Math.round(km(nearest) / 1.609)) + ' mi' : Math.max(1, Math.round(km(nearest))) + ' km'} away`);
     pickCampus(nearest.id);
   }, () => { if (!quiet) toast('NO LOCATION', 'cool', 'Location is off for this site. Pick a campus on the map instead.'); },
   { maximumAge: 10 * 60 * 1000, timeout: 15000 });
@@ -7554,7 +7577,7 @@ const lookSetting = () => ['day', 'night'].includes(store.get('look')) ? store.g
 function renderLookChoice() {
   for (const b of document.querySelectorAll('#lookChoice button')) b.setAttribute('aria-checked', String(b.dataset.look === lookSetting()));
   $('liveLook').textContent = 'Live now: ' + LOOKS[liveLook(ORIGIN[1], ORIGIN[0])].label.toLowerCase()
-    + (WEATHER ? ` · ${WEATHER.label}, ${Math.round(WEATHER.temp)}°` : '');
+    + (WEATHER ? ` · ${WEATHER.label}, ${degrees(Math.round(WEATHER.temp))}°` : '');
 }
 for (const b of document.querySelectorAll('#lookChoice button, #modeChoice button')) b.dataset.sfx = 'ui-select';
 for (const b of document.querySelectorAll('#lookChoice button')) {
@@ -7567,7 +7590,7 @@ for (const b of document.querySelectorAll('#lookChoice button')) {
 function renderDifficultyHelp() {
   const chosen = $('difficulty').dataset.value || 'normal';
   const option = difficultyOptions.find(item => item.name === chosen) || difficultyOptions.find(item => item.name === 'normal');
-  if (option) $('difficultyHelp').textContent = `${option.checks} checks · ${option.zoneRadius} m zone`;
+  if (option) $('difficultyHelp').textContent = `${option.checks} checks · ${distText(option.zoneRadius)} zone`;
   for (const b of $('diffChips').children) b.setAttribute('aria-checked', String(b.dataset.value === chosen));
 }
 async function loadDifficultyOptions() {
@@ -7661,11 +7684,11 @@ function restoreDailyRun(run) {
   for (const c of game.checkHistory) {
     if (c.finalSearch && !c.zoneFound) continue;
     addCheckMarker(c.point, c.zoneFound ? 'zone' : c.heat, c.number,
-      c.zoneFound ? 'ZONE' : `${c.temperature}°`, c.direction, c.zoneFound ? null : c.temperature);
+      c.zoneFound ? 'ZONE' : `${degrees(c.temperature)}°`, c.direction, c.zoneFound ? null : c.temperature);
     if (c.direction && game.phase === 'walk') setCompassHint(c.direction);
     const li = document.createElement('li');
     li.textContent = c.zoneFound ? `#${c.number} IN THE ZONE!`
-      : `#${c.number} ${checkHeadline(c)} · ${c.temperature}°C`;
+      : `#${c.number} ${checkHeadline(c)} · ${tempText(c.temperature)}`;
     $('checks').append(li);
   }
   if (game.checkHistory.length) $('nochecks').classList.add('hidden');
@@ -7999,7 +8022,7 @@ let hudShown = '';
 /** Runs every frame while walking, so it touches the page only when something it shows has changed. */
 function renderHud() {
   const seconds = game.phase === 'walk' ? (performance.now() - game.startedAt) / 1000 : (game.zoneAt - game.startedAt) / 1000;
-  const dist = Math.round(game.walked) + ' m', time = clock(Math.max(0, seconds));
+  const dist = distText(game.walked), time = clock(Math.max(0, seconds));
   const total = game.checksLeft + game.checkCount, pips = $('pips');
   const key = [dist, time, total, game.checkCount, game.checksLeft > 0, game.phase].join('|');
   if (key === hudShown && pips.childElementCount === total) return;
@@ -8429,6 +8452,11 @@ for (const card of document.querySelectorAll('.hintcard')) {
 (async () => {
   const [loaded] = await Promise.all([loadCampusPack(), initMap()]);
   pack = loaded;
+  // A mild-climate campus (California) never shows snow or a dormant winter: its winter looks like spring.
+  if (campusInfo()?.climate === 'mild' && !SEASONS.includes(params.get('season'))) {
+    if (SEASON.name === 'winter') SEASON.name = 'spring';
+    SEASON.snow = false;
+  }
   $('campusName').textContent = (campusIndex.find(c => c.id === pack.id) || {}).short || pack.campus;
   await loadDifficultyOptions();
   renderChoices();
