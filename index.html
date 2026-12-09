@@ -5099,7 +5099,7 @@ addEventListener('pointerdown', () => setTimeout(syncMenuMusic, 50), { once: tru
 addEventListener('keydown', () => setTimeout(syncMenuMusic, 50), { once: true });
 setInterval(() => {
   syncMenuMusic();
-  if (!soundOn() || !['walk', 'zone', 'hint', 'guess', 'roam'].includes(game.phase)) return;
+  if (!soundOn() || !['walk', 'zone', 'hint', 'guess', 'roam', 'done'].includes(game.phase)) return;
   const want = new Set([ambienceFor(), weatherSound()].filter(Boolean));
   for (const id of [...sounds.loops.keys()]) if (id.startsWith('ambience') && !want.has(id)) stopLoop(id, 1.5);
   loopAmbience();
@@ -5107,7 +5107,7 @@ setInterval(() => {
 function setSoundOn(on) {
   store.set('sound', on ? 'on' : 'off');
   for (const id of [...sounds.loops.keys()]) stopLoop(id, 0.1);
-  if (on && ['walk', 'zone', 'hint', 'guess', 'roam'].includes(game.phase)) loopAmbience();   // only during a round
+  if (on && ['walk', 'zone', 'hint', 'guess', 'roam', 'done'].includes(game.phase)) loopAmbience();   // rounds and results
   if (on) syncMenuMusic();
   for (const b of document.querySelectorAll('.soundToggle')) b.textContent = on ? '🔊 Sound on' : '🔇 Sound off';
 }
@@ -5823,7 +5823,9 @@ async function finish(result, saveError, shown = false) {
   map.getSource('beacon').setData(fc([box(top, 0, -3, 3, -3, 3, roof + 1, roof + 120, '#ffd23f')]));
   toast(result.won ? 'FOUND IT!' : 'IT WAS…', result.won ? 'hot' : 'cool', t.name);
   if (result.won) { celebrate(top, roof); flashVignette('#ffd23f'); sound('guess-right'); } else sound('round-lost');
-  for (const id of [...sounds.loops.keys()]) stopLoop(id, 1.5);
+  // Ambience and weather carry on under the results (the 2 s sync keeps them going in 'done'); other loops stop.
+  const keep = new Set([ambienceFor(), weatherSound()].filter(Boolean));
+  for (const id of [...sounds.loops.keys()]) if (!keep.has(id)) stopLoop(id, 1.5);
   // Look down steeply so the gold roof shows even when taller neighbours stand in front.
   await flyTo({ center: t.centre, zoom: 18.2, pitch: 48, bearing: (game.camBearing + 40) % 360, duration: 3200 });
   orbit(t.centre);
@@ -6485,7 +6487,8 @@ const LocalRules = (() => {
   let round = null, openCells = null;
   const ok = body => ({ status: 200, body });
   const fail = (error, status = 400) => ({ status, body: { type: 'error', error } });
-  const inZone = (z, p) => distOf(z.centre, p) <= z.radius;
+  // Zone.contains: measured with haversine like Java, so a building on the boundary is a choice on both sides.
+  const inZone = (z, p) => haversine(z.centre, p) <= z.radius;
   /**
    * Mirrors ZoneClue.candidates, never the target: ordinary buildings 10 m inside the zone; else ordinary ones anywhere
    * in it; else the other landmarks (10 m inside first). Picked by an index from the zone's centre. Measured like
