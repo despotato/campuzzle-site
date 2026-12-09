@@ -5702,6 +5702,17 @@ function enterZone(zone) {
   });
 }
 
+const HINT_TAG_LABELS = {
+  appearance: 'Appearance', 'campus-life': 'Campus life', history: 'History', name: 'Name', location: 'Location',
+};
+function revealHintCard(card, hint) {
+  for (const c of document.querySelectorAll('.hintcard')) c.classList.add(c === card ? 'flipped' : 'faded');
+  card.innerHTML = '<div><div class="lvl"></div><div class="who"></div><p class="text"></p></div>';
+  card.querySelector('.lvl').textContent = hint.level.toUpperCase() + ' ×' + hint.multiplier;
+  card.querySelector('.who').textContent = HINT_TAG_LABELS[hint.tag] || '';
+  card.querySelector('.text').textContent = hint.hint;
+}
+
 async function chooseHint(level, card) {
   if (game.phase !== 'zone' || game.drawing) return;
   game.drawing = true;
@@ -5713,9 +5724,7 @@ async function chooseHint(level, card) {
   game.hint = r.body;
   game.zoneBuildings = new Set(r.body.zoneBuildings);
   refreshHighlights();
-  for (const c of document.querySelectorAll('.hintcard')) c.classList.add(c === card ? 'flipped' : 'faded');
-  card.innerHTML = `<div><div class="lvl">${level.toUpperCase()} ×${r.body.multiplier}</div><p class="text"></p></div>`;
-  card.querySelector('.text').textContent = r.body.hint;
+  revealHintCard(card, r.body);
   $('toGuess').classList.remove('hidden');
   $('toGuess').focus();
   saveDailyRun();
@@ -5727,10 +5736,14 @@ function startGuessing() {
   hide('hintScreen');
   $('bannerText').textContent = TOUCH ? `Tap a building, then tap again to guess · ${pack.guessLimit || 3} guesses`
     : `Click your answer · ${pack.guessLimit || 3} guesses · drag or A/D to look around`;
-  $('bannerHint').textContent = game.hint.hint;
+  showGuessHint();
   show('banner');
   saveDailyRun();
   coachEvent('guessing');
+}
+
+function showGuessHint() {
+  $('bannerHint').textContent = game.hint.hint;
 }
 
 function setHover(id) {
@@ -6535,7 +6548,7 @@ const LocalRules = (() => {
     return floors === 1 ? 'Every building in the zone is low-rise: one storey.'
       : `The tallest building in the zone is ${floors} storeys, ${tallest.material ?? 'brick'}.`;
   }
-  /** Mirrors ZoneClue.historyFact: the fact a landmark's hard hint uses, if it has a year and names neither it nor the target. */
+  /** Mirrors ZoneClue.historyFact: a dated guide fact that names neither the landmark nor the target. */
   function historyFact(b, targetName) {
     const l = pack.landmarks.find(l => l.building === b.id), facts = l?.facts || [];
     const fact = facts.length ? facts[facts.length === 1 ? 0 : 1] : null;
@@ -6772,7 +6785,7 @@ const LocalRules = (() => {
     const open = cells();
     // Prefer buildings with a real fact or recorded history (the hard hint is then history; mirrors CampusMap.targets).
     // On sparse campuses those may never fit a valid zone, so later attempts fall back to every landmark.
-    const good = pack.landmarks.filter(l => (l.facts || []).length || hasHistory(buildings.get(l.building)));
+    const good = pack.landmarks.filter(hasHintMaterial);
     // About one round in six is about a named open space (mirrors Expedition.begin; never in practice).
     const openTries = !practising && openLandmarks.length && Math.random() < 1 / 6 ? 1500 : 0;
     // No repeats: skip this campus's recent answers (the last 40% of the pool, at most 20) while other targets fit.
@@ -6875,81 +6888,68 @@ const LocalRules = (() => {
       change: last ? temperature - last.temperature : null, checksRemaining: round.settings.checks - round.checks.length, finalSearch: false, zoneFound: false });
   }
 
-  // --- hints: easy = what you can see, normal = what students know, hard = campus history ---
-  const factCache = new Map();
+  // Identification hints mirror BuildingHints in Java and use reviewed pack data.
   const GENERIC = new Set('hall college building library centre center house university toronto residence faculty school theatre information technology science sciences studies laboratories laboratory campus student students services management innovation chemical physical engineering health rare book stadium arena tower facility central exams with from the and for'.split(' '));
   const distinctive = name => [...new Set(name.toLowerCase().split(/[^\p{L}]+/u).filter(w => w.length >= 4 && !GENERIC.has(w)))];
-  const givesAway = (text, name) => text.toLowerCase().includes(name.toLowerCase()) || distinctive(name).some(w => new RegExp(`\\b${w}\\b`, 'i').test(text));
-  const FACTUAL = /\b(1[6-9]\d\d|20\d\d|built|designed|named|opened|architect|founded|houses|home to|originally|renovat\w*|construct\w*|style|storey|floors?|students|collection|donat\w*|film\w*|demolish\w*|expan\w*|tower|gothic|brutalis\w*|modernis\w*|victorian)\b/i;
-  const HISTORY = /\b(built|designed|architect\w*|named (for|after)|founded|originally|former\w*|opened|construct\w*|demolish\w*|renovat\w*|donat\w*|century|war|heritage|first|oldest|replaced|moved)\b/gi;
-  function sentences(text) {
-    const body = (text || '').split('\n').map(l => l.trim()).filter(l => /[.!?"')]$/.test(l)).join(' ');
-    const flat = body.replace(/\s+/g, ' ').replace(/\b(St|Mt|Dr|Mr|Mrs|Ms|Jr|Sr|No|ca|c)\.\s/g, '$1§ ').replace(/\b([A-Z])\. /g, '$1§ ');
-    return flat.split(/(?<=[a-z0-9)\]"'%][.!?])\s+(?=[A-Z"(])/).map(x => x.replace(/§/g, '.').trim());
+  const givesAway = (text, name) => text.toLowerCase().includes(name.toLowerCase()) || distinctive(name).some(w => new RegExp('\\b' + w + '\\b', 'i').test(text));
+  const SENTENCE_BREAK = /(?<=[.!?])\s+(?=(?:It|Its|This|The|A|An)\b)/;
+  const EPONYM = /\b(?:named|christened|dedicated)\s+(?:after|for|in hono[u]?r of)\b/iu;
+  const NAMING = /\b(?:namesake|renamed|christened|(?:bears|inherited|took|takes|received|got) .{0,30}\bname|used to be (?:called|known as)|formerly (?:called|known as)|originally (?:called|known as|named))\b/iu;
+  const HISTORY = /\b(?:built|opened|founded|constructed|completed|designed|originally|former|renovat\p{L}*|expand\p{L}*|demolish\p{L}*|rebuild\p{L}*|rebuilt|restor\p{L}*|moved|added|converted|formerly|replaced|acquired|donat\p{L}*|hosted|used to|(?:1[6-9]|20)\d{2})\b/iu;
+  const YEAR_ONLY = /^(?:It|The building) (?:was )?(built|opened|completed|constructed|inaugurated) in ((?:1[6-9]|20)\d{2})\.?$/iu;
+  const LOCATION = /\b(?:(?:next to|across from|beside|(?:at|on) the corner of)\b|(?:street|avenue|boulevard|drive|road)\b)/iu;
+  const ABBREVIATION = /\b(?:nicknamed|students call it|short for|also (?:called|known as)|abbreviated)\b/iu;
+  const tagged = (tag, text) => ({ tag, text });
+  const hasHistory = b => !!(b && (b.formerName || b.built || b.architect));
+  const hasHintMaterial = l => (l.facts || []).length || (l.hints || []).some(hint => hint.tag === 'history')
+    || hasHistory(buildings.get(l.building));
+
+  function safeHint(text, landmark = round.target) {
+    const mapName = buildings.get(landmark.building).name;
+    return !text.includes('__') && !givesAway(text, landmark.name) && (!mapName || !givesAway(text, mapName))
+      && !NAMING.test(text) && !EPONYM.test(text) && !LOCATION.test(text) && !ABBREVIATION.test(text);
   }
-  function redact(sentence, name) {
-    if (sentence.length < 45 || sentence.length > 260 || !FACTUAL.test(sentence) || sentence.includes('may refer to')) return null;
-    let out = sentence.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), 'this building');
-    out = out.replace(/\b(the|a|an) this building/gi, 'this building');
-    for (const w of distinctive(name)) out = out.replace(new RegExp(`\\b${w}('s)?\\b`, 'gi'), '____');
-    out = out.replace(/(____\s*)+/g, '____ ').trim();
-    return givesAway(out, name) ? null : out;
-  }
-  const wiki = q => fetch('https://en.wikipedia.org/w/api.php?origin=*&format=json&' + q).then(r => r.ok ? r.json() : null).catch(() => null);
-  async function facts(title, name) {
-    const key = title + '|' + name;
-    if (factCache.has(key)) return factCache.get(key);
-    const titles = new Set(title ? [title] : []);
-    const campus = pack.campus.split(' — ')[0];
-    const search = await wiki('action=query&list=search&srlimit=3&srsearch=' + encodeURIComponent(`"${name}" "${campus}"`));
-    for (const hit of search?.query?.search || []) titles.add(hit.title);
-    const known = [], obscure = [];
-    let own = !!title;
-    for (const t of [...titles].slice(0, 3)) {
-      const page = await wiki('action=query&prop=extracts&explaintext=1&exsectionformat=plain&redirects=1&titles=' + encodeURIComponent(t));
-      const text = Object.values(page?.query?.pages || {})[0]?.extract;
-      sentences(text).forEach((sentence, i) => {
-        if (!own && !sentence.toLowerCase().includes(name.toLowerCase())) return;
-        const fact = redact(sentence, name);
-        if (fact) (own && i < 4 ? known : obscure).push(fact);
-      });
-      own = false;
-    }
-    const score = f => (f.match(HISTORY) || []).length * 4 + (f.match(/\b(1[6-9]\d\d|20\d\d)\b/g) || []).length * 3;
-    obscure.sort((a, b) => score(b) - score(a));
-    const result = [...new Set([...known, ...obscure])].slice(0, 12);
-    if (result.length) factCache.set(key, result);
-    return result;
+  const reviewedHint = (tag, landmark = round.target) => (landmark.hints || [])
+    .find(hint => hint.tag === tag && safeHint(hint.text, landmark));
+  const legacyFacts = (tag, landmark) => (landmark.facts || []).flatMap(fact => fact.split(SENTENCE_BREAK))
+    .map(fact => fact.trim())
+    .filter(fact => fact && safeHint(fact, landmark) && tag === (HISTORY.test(fact) ? 'history' : 'campus-life'));
+  /** Older packs' facts, screened and tagged by content; a bare "It was built in 1970." comes last. */
+  function legacyHint(tag) {
+    const facts = legacyFacts(tag, round.target);
+    const text = facts.find(fact => !YEAR_ONLY.test(fact)) || facts[0];
+    return text ? tagged(tag, text) : null;
   }
   /** Stage two's choices: the zone's buildings and named open spaces (CampusMap.choicesIn). */
   const zoneChoices = z => [...zoneBuildings(z), ...openSpaces.filter(o => inZone(z, o.center))].sort((a, b) => a.id - b.id);
+  const article = noun => /^[aeiou]/.test(noun) ? 'an ' : 'a ';
+  /** Easy (mirrors BuildingHints.appearance): what anyone in the zone can see. */
   function appearance() {
     const b = round.building, list = zoneBuildings(round.zone);
-    if (b.open) {   // mirrors Expedition.appearance
+    if (b.open) {
       const spaces = openSpaces.filter(o => inZone(round.zone, o.center)).length;
-      return `It's open ground, not a building: ${spaces === 1 ? 'the only named open space' : `one of the ${spaces} named open spaces`} in the zone, ${/^[aeiou]/.test(b.kind) ? 'an' : 'a'} ${b.kind}.`;
+      return `It's open ground, not a building: ${spaces === 1 ? 'the only named open space' : `one of the ${spaces} named open spaces`} in the zone, ${article(b.kind)}${b.kind}.`;
     }
     const taller = list.filter(o => o.height > b.height + 0.5).length, shorter = list.filter(o => o.height < b.height - 0.5).length;
     const rank = !taller ? 'the tallest' : !shorter ? 'the shortest' : taller === 1 ? 'the second-tallest' : taller === 2 ? 'the third-tallest' : 'a mid-height one';
     const floors = Math.max(1, Math.round(b.height / 3.66));
     return `It's ${rank} of the ${list.length} buildings in the zone: a ${floors}-storey ${b.material} building${b.courtyard ? ' with a courtyard' : ''}.`;
   }
-  const hasHistory = b => !!(b && (b.formerName || b.built || b.architect));
-  function history() {
-    const b = round.building, name = round.target.name;
-    if (b.formerName && !givesAway(b.formerName, name)) return `It used to be known as the ${b.formerName}.`;
-    if (b.built) return `It was built in ${b.built}.`;
-    if (b.architect) return `It was designed by ${b.architect}.`;
-    // No recorded history (rare: random rounds skip these buildings). Never a size clue: that's what easy is for.
-    const words = name.split(/\s+/).length;
-    return `Little is recorded about its history. Its name is ${words === 1 ? 'one word' : words + ' words'} long and starts with "${name[0].toUpperCase()}".`;
-  }
   /** Easy's name clue: the first letter and how many words the name has (never where it is). */
   function nameClue() {
     const name = round.target.name.trim(), words = name.split(/\s+/).length;
     return `Its name starts with "${name[0].toUpperCase()}" and is ${words === 1 ? 'one word' : words + ' words'} long.`;
   }
-  /** Normal's fallback (mirrors Expedition.campusLife): what students go there for, never a spelling clue. */
+  /** Hard fallback without a fact (mirrors BuildingHints.recordedHistory). */
+  function recordedHistory() {
+    const b = round.building, name = round.target.name;
+    if (b.formerName && !givesAway(b.formerName, name)) return tagged('history', `It used to be known as the ${b.formerName}.`);
+    if (b.built) return tagged('history', `It was built in ${b.built}.`);
+    if (b.architect) return tagged('history', `It was designed by ${b.architect}.`);
+    // No recorded history (rare: random rounds skip these buildings). Never a size clue: that's what easy is for.
+    const words = name.split(/\s+/).length;
+    return tagged('name', `Little is recorded about its history. Its name is ${words === 1 ? 'one word' : words + ' words'} long and starts with "${name[0].toUpperCase()}".`);
+  }
   const CAMPUS_LIFE = {
     Library: 'Students go there to study and borrow books.',
     Residence: 'Students live there during the school year.',
@@ -6964,30 +6964,33 @@ const LocalRules = (() => {
   };
   const listed = items => items.length === 1 ? items[0]
     : items.slice(0, -1).join(', ') + (items.length > 2 ? ',' : '') + ' and ' + items[items.length - 1];
-  function campusLife(t) {
-    if ((t.services || []).length) return `Students go there for ${listed(t.services)}.`;
-    return CAMPUS_LIFE[t.category] || 'Students go there for lectures, labs, and tutorials.';
+  function campusLifeHint() {
+    const t = round.target, services = (t.services || []).filter(service => safeHint(service));
+    return tagged('campus-life', services.length ? 'Students go there for ' + listed(services) + '.'
+      : CAMPUS_LIFE[t.category] || 'Students go there for lectures, labs, and tutorials.');
   }
-  async function hint(body) {
+  /** Mirrors BuildingHints.select: never a location or counting clue. */
+  function selectHint(level) {
+    const t = round.target, b = round.building;
+    if (level === 'easy') return tagged('appearance', appearance() + ' ' + nameClue());
+    if (level === 'normal') {
+      const category = t.category.toLowerCase();
+      const fact = reviewedHint('campus-life') || legacyHint('campus-life');
+      return tagged('campus-life', `It's ${article(category)}${category}${b.open ? ', not a building. ' : ' building. '}`
+        + (fact ? fact.text : campusLifeHint().text));
+    }
+    return reviewedHint('history') || legacyHint('history') || recordedHistory();
+  }
+  function hint(body) {
     if (round.stage === 'finished') return fail('This round is over.');
     if (round.stage !== 'identify') return fail('Check inside the zone to find it first.');
     if (round.hint) return fail('You already chose a hint.');
     const level = String(body.level || '').toLowerCase();
-    if (!MULT[level]) return fail('Choose easy, normal, or hard.');
-    const t = round.target, category = t.category.toLowerCase(), article = /^[aeiou]/.test(category) ? 'an ' : 'a ';
-    let text;
-    if (level === 'easy') text = appearance() + ' ' + nameClue();
-    else {
-      // Reviewed facts stored in the pack come first; the live encyclopedia lookup is the fallback.
-      const list = ((t.facts || []).length ? t.facts : await facts(t.wikipedia, t.name)).filter(f => !givesAway(f, t.name));
-      // Keep levels distinct: normal uses the best-known fact only when another is left for hard.
-      const fact = level === 'hard' ? (list.length === 1 ? list[0] : list[1] || null) : list.length >= 2 ? list[0] : null;
-      text = level === 'normal' ? `It's ${article}${category}${round.building.open ? ', not a building. ' : ' building. '}`
-        + (fact || campusLife(t))
-        : (fact || history());
-    }
+    if (!Object.hasOwn(MULT, level)) return fail('Choose easy, normal, or hard.');
+    const { tag, text } = selectHint(level);
     round.hint = level;
-    return ok({ type: 'hint', level, multiplier: MULT[level], hint: text, zoneBuildings: zoneChoices(round.zone).map(b => b.id) });
+    return ok({ type: 'hint', level, multiplier: MULT[level], tag, hint: text,
+      zoneBuildings: zoneChoices(round.zone).map(b => b.id) });
   }
 
   async function guess(body) {
@@ -7095,6 +7098,12 @@ const LocalRules = (() => {
       if (!building) return false;
       round = { ...state, target, building, settings: PRESETS.normal, difficulty: 'normal' };
       return true;
+    },
+    /** Upgrade a daily saved before identification hints had tags. */
+    restoreHint: hint => {
+      if (!round.hint || hint?.tag) return hint;
+      const { tag, text } = selectHint(round.hint);
+      return { level: round.hint, multiplier: MULT[round.hint], tag, hint: text };
     },
     /** Debug only: the shortest route from where you stand into the zone. */
     /** Debug only: the hidden zone and target, to verify the daily matches the Java app. */
@@ -7683,7 +7692,7 @@ function restoreDailyRun(run) {
   game.checksLeft = run.checksLeft; game.checkCount = run.checkCount;
   game.checksTotal = run.checksLeft + run.checkCount;
   game.checkHistory = run.checks || [];
-  game.zone = run.zone; game.hint = run.hint;
+  game.zone = run.zone; game.hint = STATIC ? LocalRules.restoreHint(run.hint) : run.hint;
   game.guessed = new Set(run.guessed || []); game.zoneBuildings = new Set(run.zoneBuildings || []);
   game.cluePhotoView = run.cluePhoto ?? clueView(run.clueBuilding ?? null); game.clueText = run.clueText ?? null;
   findClue(game.cluePhotoView).then(photo => { if (game.phase !== 'done') showClue(photo, false); });
@@ -7717,15 +7726,13 @@ function restoreDailyRun(run) {
     lookAroundMode();
     if (run.phase === 'guess') {
       $('bannerText').textContent = `Click your answer · ${3 - game.guessed.size} guesses left · drag or A/D to look around`;
-      $('bannerHint').textContent = game.hint.hint;
+      showGuessHint();
       show('banner');
     } else {
       show('hintScreen');
       if (run.phase === 'hint') {
         const card = document.querySelector(`.hintcard[data-level="${game.hint.level}"]`);
-        for (const c of document.querySelectorAll('.hintcard')) c.classList.add(c === card ? 'flipped' : 'faded');
-        card.innerHTML = `<div><div class="lvl">${game.hint.level.toUpperCase()} ×${game.hint.multiplier}</div><p class="text"></p></div>`;
-        card.querySelector('.text').textContent = game.hint.hint;
+        revealHintCard(card, game.hint);
         show('toGuess');
       }
     }
