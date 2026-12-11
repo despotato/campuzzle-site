@@ -4738,8 +4738,6 @@ async function doCheck() {
       pulse(b.point, HEAT_COLORS[b.heat], 6, 45, 650, 6);
       sound('check-' + b.heat);
       if (b.trend === 'warmer' || b.trend === 'colder') setTimeout(() => sound('trend-' + b.trend), 350);
-      if (b.direction) setTimeout(() => sound('direction'), 450);
-      if (b.checksRemaining === 0) setTimeout(() => sound('last-check'), 700);
       toast(checkHeadline(b), b.heat, `#${b.number} · ${tempText(b.temperature)}${delta}` + (b.checksRemaining === 0 ? ' · No checks left: your next search is final' : ''));
       flashVignette(HEAT_COLORS[b.heat]);
       li.style.color = HEAT_COLORS[b.heat];
@@ -4773,7 +4771,7 @@ function toggleMapView(force) {
   const open = force ?? !game.mapView;
   if (open === game.mapView) return;
   game.mapView = open;
-  sound(open ? 'map-open' : 'map-close', { fallback: { id: 'campus-fly', volume: open ? 0.55 : 0.45, rate: open ? 1.08 : 1.18 } });
+  sound(open ? 'map-open' : 'map-close');
   game.keys = {};
   $('mapTitle').classList.toggle('hidden', !open);
   map.setLayoutProperty('dots', 'visibility', open ? 'visible' : 'none');
@@ -4993,14 +4991,22 @@ const pitchFor = zoom => 50 + (zoom - ZOOM_MIN) * 4;
 // A slot plays sounds/<id>.mp3 if it exists and stays silent if not, so the game works with any, all or none of them.
 // Volumes live here so the mix can be tuned in one place.
 const SOUNDS = {
-  'ui-click': 0.35, 'ui-hover': 0.15, 'ui-select': 0.45, 'picker-open': 0.5, 'campus-fly': 0.2, 'round-start': 0.7,
-  'pin-drop': 0.3, 'walk': 0.45, 'arrive': 0.5, 'blocked': 0.45, 'map-open': 0.45, 'map-close': 0.4, 'replay': 0.55,
-  'check-hot': 0.75, 'check-warm': 0.7, 'check-cool': 0.7, 'check-cold': 0.7, 'trend-warmer': 0.55, 'trend-colder': 0.55,
-  'direction': 0.55, 'last-check': 0.6, 'final-search-armed': 0.6, 'zone-found': 0.9, 'hint-flip': 0.55,
-  'guess-wrong': 0.6, 'guess-right': 0.95, 'round-lost': 0.7, 'results': 0.6, 'achievement': 0.75,
-  'photo-open': 0.45, 'photo-close': 0.4, 'coach-step': 0.4,
-  'ambience-day': 0.13, 'ambience-evening': 0.13, 'ambience-night': 0.09,
+  'ui-click': 0.35, 'ui-hover': 0.15, 'campus-fly': 0.2, 'pin-drop': 0.3, 'walk': 0.45, 'check': 0.7,
+  'zone-found': 0.9, 'guess-wrong': 0.6, 'guess-right': 0.95, 'round-lost': 0.7, 'results': 0.6, 'achievement': 0.75,
+  'ambience-day': 0.13, 'ambience-night': 0.09,
   'ambience-rain': 0.15, 'ambience-snow': 0.12, 'ambience-wind': 0.13, 'thunder': 0.6, 'menu-music': 0.4,
+};
+// Moments that reuse another recording instead of needing their own (docs/SOUND_EFFECTS.md): buttons and panels
+// click; the four check temperatures and the warmer/colder figure are one 'check' sound played at different pitches.
+const SHARED = {
+  'ui-select': { id: 'ui-click', rate: 1.12 }, 'map-open': { id: 'ui-click' }, 'map-close': { id: 'ui-click', rate: 0.9 },
+  'photo-open': { id: 'ui-click' }, 'photo-close': { id: 'ui-click', rate: 0.9 }, 'hint-flip': { id: 'ui-click' },
+  'coach-step': { id: 'ui-click' }, 'final-search-armed': { id: 'ui-click', rate: 0.8 },
+  'check-cold': { id: 'check', rate: 0.79 }, 'check-cool': { id: 'check', rate: 0.89 },
+  'check-warm': { id: 'check', rate: 1.06 }, 'check-hot': { id: 'check', rate: 1.19, volume: 1.07 },
+  'trend-warmer': { id: 'check', rate: 1.5, volume: 0.6 }, 'trend-colder': { id: 'check', rate: 0.67, volume: 0.6 },
+  'blocked': { id: 'guess-wrong', rate: 1.1, volume: 0.6 }, 'replay': { id: 'campus-fly', volume: 1.65 },
+  'ambience-evening': { id: 'ambience-day' },
 };
 const sounds = { ctx: null, buffers: new Map(), loops: new Map(), buses: null };
 // Two volume controls (Settings): effects, and background (ambience, weather, and the street sounds around you).
@@ -5045,11 +5051,11 @@ function soundBuffer(id) {
   return sounds.buffers.get(id);
 }
 /** Plays a one-shot sound slot (silent if muted, unknown or not made yet). */
-async function sound(id, { volume = 1, rate = 1, fallback = null } = {}) {
+async function sound(id, { volume = 1, rate = 1 } = {}) {
+  const shared = SHARED[id];
+  if (shared) return sound(shared.id, { volume: volume * (shared.volume ?? 1), rate: rate * (shared.rate ?? 1) });
   if (!soundOn() || !(id in SOUNDS)) return;
   const buffer = await soundBuffer(id), ctx = sounds.ctx;
-  // A slot not recorded yet can borrow a recorded one (the map's camera moves use the campus flight's whoosh).
-  if (!buffer && fallback) return sound(fallback.id, { volume: fallback.volume ?? 1, rate: fallback.rate ?? 1 });
   if (!buffer || !ctx) return;
   const source = ctx.createBufferSource(), gain = ctx.createGain();
   source.buffer = buffer; source.playbackRate.value = rate;
@@ -5059,7 +5065,8 @@ async function sound(id, { volume = 1, rate = 1, fallback = null } = {}) {
 }
 /** Starts a looping slot (walking, ambience) until stopLoop. */
 async function loopSound(id) {
-  if (!soundOn() || sounds.loops.has(id)) return;
+  if (SHARED[id]) id = SHARED[id].id;   // evening borrows the day loop
+  if (!soundOn() || !(id in SOUNDS) || sounds.loops.has(id)) return;
   sounds.loops.set(id, null);
   const buffer = await soundBuffer(id), ctx = sounds.ctx;
   if (!buffer || !ctx || !sounds.loops.has(id)) { sounds.loops.delete(id); return; }
@@ -5417,7 +5424,6 @@ function dropPin() {
 }
 /** The mascot hops as it arrives and a ring of dust spreads from its feet. */
 function settleMascot() {
-  sound('arrive');
   pulse(game.pos, '#fff8e7', 1.5, 9, 450, 3);
   return tween(260, t => { game.avatarLift = Math.sin(t * Math.PI) * 0.9; drawAvatar(); }).then(() => { game.avatarLift = 0; drawAvatar(); });
 }
@@ -6370,7 +6376,7 @@ async function replay() {
   // Phones: the results sheet would cover the map, so it steps aside until "Back to results".
   $('legendBack').classList.toggle('hidden', !phone);
   if (phone) hide('results');
-  sound('replay', { fallback: { id: 'campus-fly', volume: 0.6 } });   // the camera flies up over the whole route
+  sound('replay');   // the camera flies up over the whole route
   await fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
     () => ({ padding: phone ? { top: 70, bottom: 170, left: 40, right: 40 }
       : { top: 70, bottom: 170, left: 70, right: Math.min(430, innerWidth / 2) }, pitch: 0, bearing: 0, duration: 1800 }));
@@ -7404,7 +7410,7 @@ const CAMPUS_VIEW = { zoom: 15.6, pitch: 60 };
  */
 function showCanada(mode = 'visit', firstVisit = false) {
   if (game.phase !== 'title' || game.picking) return;
-  sound('campus-fly');   // the flight out to the map (picker-open is still unrecorded, and this is a flight too)
+  sound('campus-fly');   // the flight out to the map
   game.picking = true; game.orbiting = false; game.firstPick = firstVisit; game.pickMode = mode;
   $('pickerTitle').textContent = mode === 'home' ? (firstVisit ? 'Welcome! Pick your home university' : 'Pick your home university')
     : 'Visit another campus';
@@ -7880,7 +7886,6 @@ async function startRound(practiceRound = false) {
   Promise.race([photo, new Promise(res => setTimeout(() => res(null), 6000))]).then(p => showClue(p, PHONE.matches && !practice.on))
     .then(() => { if (!game.cluePhoto && !game.clueText) toast('NO ZONE CLUE', 'warm', 'No photo or clue for this zone. Use your checks.'); });
   $('mapBtn').classList.remove('pulse');
-  sound('round-start');
   loopAmbience();
   if (practice.on) coachEvent('started');
   else toast('1. FIND THE ZONE', 'warm', `${TOUCH ? 'Tap' : 'Click'} the ground to drop a pin, ${TOUCH ? 'tap' : 'click'} it again to walk there, then check.`);
@@ -7918,7 +7923,6 @@ function startRoam(at) {
   flyTo({ center: start, zoom: LOOK_ZOOM, pitch: 55, bearing: game.heading, duration: 2400 }).then(() => {
     if (game.phase === 'roam') lookAroundMode();
   });
-  sound('round-start', { volume: 0.6 });
   loopAmbience();
 }
 /** Walks to the pin along the shortest way on foot, worked out here (nothing is scored or sent anywhere). */
