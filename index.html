@@ -292,7 +292,7 @@
   .cluePhoto { position: relative; overflow: hidden; }
   .cluePhoto .zoomLayer { position: absolute; inset: 0; background: inherit; background-size: cover; background-position: center;
     transform-origin: 0 0; will-change: transform; }
-  #cluePhoto.zoomed { cursor: grab; touch-action: none; }
+  #cluePhoto.zoomed { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
   #cluePhoto.zoomed.dragging { cursor: grabbing; }
   .zoomBar { display: none; gap: 6px; align-items: center; margin: 4px 0; }
   .zoomBar button { min-width: 2.4em; padding: 2px 8px; }
@@ -518,6 +518,7 @@
     display: grid; grid-template-rows: auto 1fr auto; place-items: stretch; }
   #title .titleTop { text-align: center; padding: max(48px, 9vh) 20px 0; animation: titleDrop .6s ease-out both; }
   #title h1 { font-size: clamp(40px, 9vw, 84px); margin: 0 0 12px; }
+  #holidayLine { margin: -4px 0 10px; color: var(--gold); font-size: calc(13px * var(--ts)); letter-spacing: .04em; }
   #title .lead { margin: 0 0 8px; font-size: calc(13px * var(--ts)); letter-spacing: .08em; text-transform: uppercase;
     text-shadow: 0 2px 0 #0008; }
   #title #mascotLine { opacity: .75; }
@@ -792,6 +793,7 @@
   <div class="titleTop">
     <h1 aria-label="Campuzzle">Campu<span class="zh">z</span><span class="zc">z</span>le</h1>
     <p class="lead"><span id="campusName">Campus</span><span id="mascotLine"></span></p>
+    <p id="holidayLine" class="hidden"></p>
     <div id="campusChoice" role="group" aria-label="University"></div>
   </div>
   <nav class="titleIcons" aria-label="More">
@@ -1210,6 +1212,17 @@ function seasonOf(d) {
 }
 const SEASON = { name: SEASONS.includes(params.get('season')) ? params.get('season') : seasonOf(new Date()), snow: false };
 SEASON.snow = SEASON.name === 'winter' && [11, 0, 1].includes(new Date().getMonth());   // until the weather says
+// Holidays, by today's date (presentation only): Christmas lights from Dec 1 to Jan 6 (on the evergreens and along
+// the landmarks' rooflines), fireworks over campus on Dec 31 and Jan 1. ?holiday=christmas|newyear|none, for testing.
+const HOLIDAY = (() => {
+  const d = new Date(), m = d.getMonth(), day = d.getDate(), asked = params.get('holiday');
+  if (asked === 'none') return { christmas: false, newyear: false, year: d.getFullYear() };
+  const newyear = asked === 'newyear' || (!asked && ((m === 11 && day === 31) || (m === 0 && day === 1)));
+  const christmas = newyear || asked === 'christmas' || (!asked && (m === 11 || (m === 0 && day <= 6)));
+  return { christmas, newyear, year: m === 11 ? d.getFullYear() + 1 : d.getFullYear() };
+})();
+const HOLIDAY_GLOW = { value: 0.4 };   // how far the bulbs' halo reaches: small by day, full at night
+function holidayGlow() { HOLIDAY_GLOW.value = 0.35 + 0.65 * Math.min(1, LOOK.night + LOOK.lamps * 0.6); }
 let WEATHER = null;
 const WEATHER_CODES = { 0: ['clear', 'clear'], 1: ['clear', 'mainly clear'], 2: ['cloudy', 'partly cloudy'],
   3: ['overcast', 'overcast'], 45: ['fog', 'fog'], 48: ['fog', 'freezing fog'], 51: ['rain', 'light drizzle'],
@@ -1309,6 +1322,7 @@ const LOOK_UNIFORMS = {
   lookSnow: { value: 0 },
 };
 function setLookUniforms() {
+  holidayGlow();
   LOOK_UNIFORMS.lookTint.value.setRGB(...LOOK.tint);
   LOOK_UNIFORMS.lookHaze.value.set(LOOK.haze);
   LOOK_UNIFORMS.lookNight.value = LOOK.night;
@@ -2546,6 +2560,7 @@ function buildTrees(trees) {
     return mesh;
   };
   const leafy = placed.filter(p => p.leaf), bare = placed.filter(p => !p.leaf), out = [];
+  if (HOLIDAY.christmas) { try { out.push(holidayTreeLights(leafy.map(p => p.matrix))); } catch (error) { console.warn('tree lights', error); } }
   if (leafy.length) out.push(instanced(TRUNK, leafy, variety), instanced(CROWN, leafy, p => colour.set(p.leaf).multiply(variety(p)), true));
   if (bare.length) {
     const mesh = new THREE.InstancedMesh(BARE_GEOMETRY, withSway(withLook(new THREE.MeshBasicMaterial({ vertexColors: true }))), bare.length);
@@ -3577,7 +3592,11 @@ void main() { vLookXY = position.xy; gl_Position = projectionMatrix * modelViewM
 uniform vec2 lookCam; uniform float lookCamStart; uniform float lookCamEnd;
 varying vec2 vLookXY;
 void main() { gl_FragColor = vec4(lookHaze, lookHazeMax * max(smoothstep(lookStart, lookEnd, distance(vLookXY, lookEye)),
-  smoothstep(lookCamStart, lookCamEnd, distance(vLookXY, lookCam)))); }`,
+  smoothstep(lookCamStart, lookCamEnd, distance(vLookXY, lookCam))));
+  // Out in the same colour space as the buildings' haze: without it the ground faded to a darker blue than the
+  // buildings standing on it, which then looked white, like snow.
+  #include <colorspace_fragment>
+}`,
   });
   const plane = new THREE.Mesh(new THREE.PlaneGeometry(40000, 40000), material);
   plane.position.z = 0.04;
@@ -3683,6 +3702,170 @@ function outlineMaterial(width, colour) {
   });
 }
 let outlineMaterials = null, avatarOnTop = null;   // made on first use, once three.js is ready
+// ---------- holiday decorations (HOLIDAY) ----------
+const HOLIDAY_COLOURS = ['#ff3b3b', '#36d16b', '#ffd23f', '#4aa8ff', '#fff4d6', '#ff7ad1'];
+/**
+ * Twinkling bulbs as point sprites: a hard bright dot (never under 2 drawing-buffer pixels, so far ones stay put
+ * through the pixel filter) and, at dusk and night, a soft halo. `sway` gives each bulb its tree's beat and height,
+ * so lights on a crown lean with it (withSway). Buildings in front hide them.
+ */
+function holidayBulbs(bulbs, radius, sway = false) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(bulbs.flatMap(b => b.p), 3));
+  geometry.setAttribute('colour', new THREE.Float32BufferAttribute(bulbs.flatMap(b => b.c), 3));
+  geometry.setAttribute('phase', new THREE.Float32BufferAttribute(bulbs.flatMap(b => [b.phase, b.beat ?? 0, b.z ?? 0]), 3));
+  const material = new THREE.ShaderMaterial({
+    uniforms: { viewH: VIEW_HEIGHT, radius: { value: radius }, glow: HOLIDAY_GLOW, swayTime: SWAY.time, swayWind: SWAY.wind,
+      sway: { value: sway ? 1 : 0 } },
+    vertexShader: `attribute vec3 colour, phase; uniform float viewH, radius, glow, swayTime, swayWind, sway;
+      varying vec3 vColour; varying float vLight, vCore, vFar;
+      void main() {
+        vec3 p = position;
+        float lean = sway * swayWind * pow(max(0.0, phase.z - 2.5) / 5.0, 2.0);
+        p.x += sin(swayTime * 1.7 + phase.y) * 0.22 * lean;
+        p.y += cos(swayTime * 1.3 + phase.y * 1.3) * 0.12 * lean;
+        mat4 m = projectionMatrix * modelViewMatrix;
+        vec4 c0 = m * vec4(p, 1.0), cx = m * vec4(p + vec3(radius, 0.0, 0.0), 1.0);
+        float r = length(cx.xy / cx.w - c0.xy / c0.w) * 0.5 * viewH;   // the halo's radius in pixels
+        float size = 2.0 * r * glow;
+        gl_PointSize = max(3.0, size);
+        // The bulb is under half the full halo; a point only a few pixels across is all bulb (a solid block of colour).
+        vCore = size < 6.0 ? 1.01 : clamp(0.45 / glow, 0.0, 1.0);
+        float tw = 0.5 + 0.5 * sin(swayTime * (1.3 + fract(phase.x * 7.1) * 1.6) + phase.x * 6.2832);
+        vLight = 0.55 + 0.45 * tw * tw;
+        vFar = clamp(r / 2.0, 0.35, 1.0);   // a far-off bulb is a dim speck, so a lit campus doesn't look like noise
+        vColour = colour;
+        gl_Position = c0;
+      }`,
+    fragmentShader: `uniform float glow; varying vec3 vColour; varying float vLight, vCore, vFar;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        if (d > 1.0 && vCore <= 1.0) discard;
+        float core = vCore > 1.0 ? 1.0 : 1.0 - smoothstep(vCore * 0.7, vCore, d), halo = (1.0 - d) * (1.0 - d) * glow;
+        vec3 c = mix(vColour, vec3(1.0), core * 0.45) * vLight;
+        float a = max(core, halo * 0.75 * vLight) * vFar;
+        if (a < 0.02) discard;
+        gl_FragColor = vec4(c * (core + halo * 1.2), a);
+      }`,
+    transparent: true, depthWrite: false,
+  });
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  return points;
+}
+const bulbColour = i => { const c = new THREE.Color(HOLIDAY_COLOURS[i % HOLIDAY_COLOURS.length]); return [c.r, c.g, c.b]; };
+const unitHash = n => { const h = Math.sin(n * 91.3458) * 47453.5453; return h - Math.floor(h); };
+/** A garland wound round each evergreen's crown (buildTrees' CROWN boxes) and a gold bulb on top. */
+function holidayTreeLights(matrices) {
+  const bulbs = [], v = new THREE.Vector3();
+  matrices.slice(0, 2500).forEach((matrix, t) => {
+    const beat = matrix.elements[12] * 0.37 + matrix.elements[13] * 0.23, turn = unitHash(t) * 6.28;
+    for (let k = 0; k < 11; k++) {
+      const f = k / 10, z = 3.0 + f * 4.3, half = (z < 5.75 ? 2.1 : 1.4) + 0.12, a = turn + f * Math.PI * 4.5;
+      const cs = Math.cos(a), sn = Math.sin(a), out = half / Math.max(Math.abs(cs), Math.abs(sn));   // onto the box's sides
+      v.set(cs * out, sn * out, z).applyMatrix4(matrix);
+      bulbs.push({ p: [v.x, v.y, v.z], c: bulbColour(k + t), phase: unitHash(t * 31 + k), beat, z });
+    }
+    v.set(0, 0, 7.75).applyMatrix4(matrix);
+    bulbs.push({ p: [v.x, v.y, v.z], c: [1, 0.85, 0.3], phase: unitHash(t), beat, z: 7.75 });
+  });
+  return holidayBulbs(bulbs, 1.3, true);
+}
+/** Strings of bulbs along the roofline of each landmark drawn flat-topped (its parapet, if it has one). */
+function holidayRooflights() {
+  const bulbs = [], drawn = new Set(buildingsToDraw().map(b => b.id));
+  for (const b of landmarkBuildings) {
+    if (!drawn.has(b.id) || b.flat || (b.roofShape && b.roofShape !== 'flat') || b.minHeight >= RAISED) continue;
+    if (b.height < 12 && footprintArea(b) < 450) continue;   // small houses have pitched roofs
+    const z = Math.max(b.height, 1) + (b.height >= 5 ? (b.height > 30 ? 1.2 : 0.9) : 0) + 0.15;
+    let n = 0;
+    for (const polygon of b.outline) {
+      const pts = polygon[0].map(toLocal);
+      for (let i = 0, carry = 0; i < pts.length - 1; i++) {
+        const [x0, y0] = pts[i], [x1, y1] = pts[i + 1], len = Math.hypot(x1 - x0, y1 - y0);
+        let d = carry;
+        for (; d < len; d += 2.6, n++) {
+          const f = d / len;
+          bulbs.push({ p: [x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, z], c: bulbColour(n + b.id), phase: unitHash(b.id * 977 + n) });
+        }
+        carry = d - len;   // even spacing round the corners
+      }
+    }
+  }
+  return bulbs.length ? holidayBulbs(bulbs, 1.7) : null;
+}
+/**
+ * New Year fireworks: a few shells at a time burst high over the landmarks, in the sky's colours of a party
+ * (more of them after dark). One point cloud; each shell is relaunched from JS (updateFireworks), the sparks fly
+ * and fall in the vertex shader.
+ */
+const FIREWORK = { shells: 7, sparks: 90, life: 2.6 };
+function buildFireworks() {
+  const n = FIREWORK.shells * FIREWORK.sparks, pos = new Float32Array(n * 3), dir = [], shell = [];
+  for (let s = 0; s < FIREWORK.shells; s++) for (let k = 0; k < FIREWORK.sparks; k++) {
+    // An even sphere of directions (golden spiral), with a little spread in speed.
+    const y = 1 - 2 * (k + 0.5) / FIREWORK.sparks, r = Math.sqrt(1 - y * y), a = k * 2.39996;
+    const speed = 0.85 + unitHash(s * 131 + k) * 0.3;
+    dir.push(Math.cos(a) * r * speed, Math.sin(a) * r * speed, y * speed);
+    shell.push(s);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geometry.setAttribute('dir', new THREE.Float32BufferAttribute(dir, 3));
+  geometry.setAttribute('shell', new THREE.Float32BufferAttribute(shell, 1));
+  const uniforms = { viewH: VIEW_HEIGHT, time: { value: 0 }, life: { value: FIREWORK.life },
+    origin: { value: Array.from({ length: FIREWORK.shells }, () => new THREE.Vector4(0, 0, -1e4, -100)) },
+    tint: { value: Array.from({ length: FIREWORK.shells }, () => new THREE.Color()) } };
+  const material = new THREE.ShaderMaterial({ uniforms,
+    vertexShader: `#define SHELLS ${FIREWORK.shells}
+      attribute vec3 dir; attribute float shell; uniform float viewH, time, life;
+      uniform vec4 origin[SHELLS]; uniform vec3 tint[SHELLS]; varying vec3 vColour; varying float vFade;
+      void main() {
+        int s = int(shell + 0.5);
+        vec4 o = origin[s];
+        float age = time - o.w, k = clamp(age / life, 0.0, 1.0);
+        float spread = 42.0 * (1.0 - exp(-age * 2.6));            // fast out, then slowing in the air
+        vec3 p = o.xyz + dir * spread - vec3(0.0, 0.0, 6.0 * age * age);   // and falling
+        mat4 m = projectionMatrix * modelViewMatrix;
+        vec4 c0 = m * vec4(p, 1.0), cx = m * vec4(p + vec3(1.4, 0.0, 0.0), 1.0);
+        float r = length(cx.xy / cx.w - c0.xy / c0.w) * 0.5 * viewH;
+        gl_PointSize = age < 0.0 || k >= 1.0 ? 0.0 : max(3.0, 2.0 * r);
+        vFade = (1.0 - k) * (1.0 - k) * (0.7 + 0.3 * sin(age * 30.0 + dir.x * 40.0));   // fading and crackling
+        vColour = mix(vec3(1.0, 0.97, 0.85), tint[s], clamp(age * 3.0, 0.0, 1.0));   // white-hot, then its colour
+        gl_Position = c0;
+      }`,
+    fragmentShader: `varying vec3 vColour; varying float vFade;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        if (d > 1.0) discard;
+        float glow = (1.0 - d) * (1.0 - d);
+        gl_FragColor = vec4(vColour * (glow + (1.0 - smoothstep(0.0, 0.35, d))) * vFade, 1.0);
+      }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  const points = new THREE.Points(geometry, material);
+  points.frustumCulled = false;
+  points.userData.next = 0;
+  points.userData.flat = true;
+  return points;
+}
+/** Relaunches the oldest shell now and then over a landmark; a soft pop a moment later. */
+function updateFireworks(fireworks, seconds) {
+  if (!fireworks) return;
+  const u = fireworks.material.uniforms, data = fireworks.userData;
+  u.time.value = seconds;
+  fireworks.visible = !REDUCED_MOTION.matches;
+  if (!fireworks.visible || seconds < data.next || !landmarkBuildings.length) return;
+  const dark = Math.min(1, LOOK.night + LOOK.lamps * 0.5);
+  data.next = seconds + (0.5 + Math.random() * 1.6) * (dark > 0.5 ? 1 : 2.5);
+  let s = 0;
+  for (let i = 1; i < FIREWORK.shells; i++) if (u.origin.value[i].w < u.origin.value[s].w) s = i;
+  const b = landmarkBuildings[Math.floor(Math.random() * landmarkBuildings.length)], [x, y] = toLocal(b.center);
+  u.origin.value[s].set(x + (Math.random() - 0.5) * 60, y + (Math.random() - 0.5) * 60, 70 + Math.random() * 60, seconds);
+  u.tint.value[s].set(HOLIDAY_COLOURS[Math.floor(Math.random() * 4)]);
+  if (game.phase !== 'title') setTimeout(() => sound('firework', { volume: 0.5 + Math.random() * 0.5, rate: 0.85 + Math.random() * 0.3 }), 300);
+}
+
 /**
  * Street lamps along campus paths and a light by each named building's door side, for dusk and night: a dark post,
  * a bright head with a halo (the only things that glow, so it reads like selective bloom without a post-process),
@@ -3799,11 +3982,17 @@ function buildingLayer() {
       // Lawns (and the haze plane under them) go in their own scene, drawn by 'lawns-3d' before the map's walkways,
       // zone, pulses and check rings, so grass no longer paints over those. Shadows land on the sheet, not the lawns.
       this.lawnScene = new THREE.Scene();
-      this.lawnScene.add(hazePlane());
+      // The ground's haze is its own pass ('haze-3d', after the map's walkways): drawn under them, far-off paths stayed
+      // sharp and dark while the buildings on them faded to pale, which read as snow. Lawns skip their own haze for it.
+      this.hazeScene = new THREE.Scene();
+      this.hazeScene.add(hazePlane());
       const lawns = [];
       ground.traverse(o => { if (o.userData.lawn) lawns.push(o); });
       for (const lawn of lawns) { lawn.parent.remove(lawn); this.lawnScene.add(lawn); }
       if (LOOK.lamps > 0) this.scene.add(buildLamps(LOOK.lamps));
+      holidayGlow();
+      if (HOLIDAY.christmas) { try { const lights = holidayRooflights(); if (lights) this.scene.add(lights); } catch (error) { console.warn('rooflights', error); } }
+      if (HOLIDAY.newyear) { try { this.scene.add(this.fireworks = buildFireworks()); } catch (error) { console.warn('fireworks', error); } }
       try { this.scene.add(this.sky = buildSky()); } catch (error) { console.warn('sky', error); }
       // Decoration only: if any of it fails, the game still loads without it.
       try { this.scene.add(this.construction = buildConstruction()); } catch (error) { console.warn('construction', error); }
@@ -3837,6 +4026,7 @@ function buildingLayer() {
       updateWorldSound(this.traffic);
       updateStreetFurniture(this.furniture, seconds);
       SWAY.time.value = seconds;
+      updateFireworks(this.fireworks, seconds);
       updateConstruction(this.construction, seconds);
       updateInspect();
       // Camera position in local metres: the eye is where the projection sends w to 0 (clip-space direction 0,0,1,0).
@@ -3911,8 +4101,17 @@ function buildingLayer() {
       this.renderer.resetState();
       const shadows = this.renderer.shadowMap.enabled;
       this.renderer.shadowMap.enabled = false;   // nothing here casts or receives
+      const haze = LOOK_UNIFORMS.lookHazeMax.value;
+      LOOK_UNIFORMS.lookHazeMax.value = 0;   // the haze pass covers lawns with the rest of the ground
       this.renderer.render(this.lawnScene, this.camera);
+      LOOK_UNIFORMS.lookHazeMax.value = haze;
       this.renderer.shadowMap.enabled = shadows;
+    },
+    renderHaze(matrix) {
+      if (!this.renderer || !this.hazeScene) return;
+      this.camera.projectionMatrix.fromArray(matrix).multiply(model);
+      this.renderer.resetState();
+      this.renderer.render(this.hazeScene, this.camera);
     },
     /** Keep the sun's shadow box around what the camera sees: crisp up close, wide when zoomed out. */
     aimSun() {
@@ -4117,6 +4316,8 @@ function addGameLayers() {
   map.addLayer(buildingLayer());
   map.addLayer({ id: 'lawns-3d', type: 'custom', renderingMode: '3d',
     render: (gl, matrix) => scene3d.layer?.renderLawns(matrix) }, 'walkways');
+  map.addLayer({ id: 'haze-3d', type: 'custom', renderingMode: '3d',
+    render: (gl, matrix) => scene3d.layer?.renderHaze(matrix) }, 'routes-casing');
 
   for (const id of ['markers', 'pin', 'beacon', 'avatar']) {
     map.addSource(id, { type: 'geojson', data: fc([]) });
@@ -4994,7 +5195,7 @@ const SOUNDS = {
   'ui-click': 0.35, 'ui-hover': 0.15, 'campus-fly': 0.2, 'pin-drop': 0.3, 'walk': 0.45, 'check': 0.7,
   'zone-found': 0.9, 'guess-wrong': 0.6, 'guess-right': 0.95, 'round-lost': 0.7, 'results': 0.6, 'achievement': 0.75,
   'ambience-day': 0.13, 'ambience-night': 0.09,
-  'ambience-rain': 0.15, 'ambience-snow': 0.12, 'ambience-wind': 0.13, 'thunder': 0.6, 'menu-music': 0.4,
+  'ambience-rain': 0.15, 'ambience-snow': 0.12, 'ambience-wind': 0.13, 'thunder': 0.6, 'menu-music': 0.4, 'firework': 0.35,
 };
 // Moments that reuse another recording instead of needing their own (docs/SOUND_EFFECTS.md): buttons and panels
 // click; the four check temperatures and the warmer/colder figure are one 'check' sound played at different pitches.
@@ -5046,7 +5247,8 @@ function soundBuffer(id) {
   if (!sounds.buffers.has(id)) {
     const ctx = audioContext();
     sounds.buffers.set(id, !ctx ? Promise.resolve(null) : fetch(`sounds/${id}.mp3`)
-      .then(r => r.ok ? r.arrayBuffer() : null).then(data => data && ctx.decodeAudioData(data)).catch(() => null));
+      .then(r => r.ok ? r.arrayBuffer() : null).then(data => data && ctx.decodeAudioData(data)).catch(() => null)
+      .then(buffer => buffer || weatherSynth(ctx, id)));   // weather has a synthesized stand-in until it's recorded
   }
   return sounds.buffers.get(id);
 }
@@ -5169,6 +5371,54 @@ function synthLoop(ctx, seconds, fill) {
   for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(out[i]));
   if (peak) for (let i = 0; i < n; i++) out[i] *= 0.9 / peak;
   return buffer;
+}
+/**
+ * Weather made in the page while it has no recording (docs/SOUND_EFFECTS.md): steady rain with a patter of drops,
+ * the hush of snow, gusting wind, and a distant roll of thunder. Null for any other slot.
+ */
+function weatherSynth(ctx, id) {
+  if (!ctx) return null;
+  const scaled = (buffer, k) => { const d = buffer.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] *= k; return buffer; };
+  const gusts = (rate, hz) => { let g = 0; const a = lpA(hz, rate); return () => (g += a * (noise() * 30 - g)); };
+  switch (id) {
+    case 'ambience-rain': return scaled(synthLoop(ctx, 12, (d, rate) => {
+      let hi = 0, lo = 0;
+      const a1 = lpA(3200, rate), a2 = lpA(350, rate), swell = gusts(rate, 0.25);
+      for (let i = 0; i < d.length; i++) { const w = noise(); hi += a1 * (w - hi); lo += a2 * (w - lo); d[i] = (hi - lo) * (0.8 + 0.2 * Math.tanh(swell())); }
+      for (let k = 0, n = d.length / rate * 55; k < n; k++)   // drops on pavement and leaves
+        burst(d, Math.floor(Math.random() * d.length), rate, 0.03, 0.004 + Math.random() * 0.006, 1800 + Math.random() * 3500, 0.3 + Math.random() * 0.9);
+    }), 0.55);
+    case 'ambience-snow': return scaled(synthLoop(ctx, 14, (d, rate) => {
+      let y = 0, z = 0;
+      const a1 = lpA(900, rate), a2 = lpA(120, rate), swell = gusts(rate, 0.12);
+      for (let i = 0; i < d.length; i++) { const w = noise(); y += a1 * (w - y); z += a2 * (w - z); d[i] = (y - z * 0.6) * Math.max(0.25, Math.min(1, 0.6 + 0.4 * Math.tanh(swell()))); }
+    }), 0.4);
+    case 'ambience-wind': return scaled(synthLoop(ctx, 16, (d, rate) => {
+      let y = 0, z = 0;
+      const gust = gusts(rate, 0.18);
+      for (let i = 0; i < d.length; i++) {
+        const g = Math.max(0.1, Math.min(1.3, 0.55 + 0.5 * Math.tanh(gust())));
+        const w = noise();
+        y += lpA(250 + 650 * g, rate) * (w - y); z += lpA(90, rate) * (w - z);   // brighter as it blows harder
+        d[i] = (y - z) * g;
+      }
+    }), 0.6);
+    case 'thunder': {
+      const rate = ctx.sampleRate, n = Math.round(4 * rate), buffer = ctx.createBuffer(1, n, rate), d = buffer.getChannelData(0);
+      const rolls = Array.from({ length: 3 + Math.floor(Math.random() * 3) }, (_, k) => [k * 0.45 + Math.random() * 0.4, 0.5 + Math.random() * 0.6]);
+      let y = 0, y2 = 0;
+      const a = lpA(160, rate), a2 = lpA(60, rate);
+      for (let i = 0; i < n; i++) {
+        const t = i / rate, env = rolls.reduce((e, [at, size]) => e + (t > at ? size * Math.min(1, (t - at) * 8) * Math.exp(-(t - at) * 1.6) : 0), 0);
+        y += a * (noise() - y); y2 += a2 * (y - y2);
+        d[i] = y2 * env * Math.min(1, (n - i) / (0.3 * rate));
+      }
+      let peak = 0;
+      for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
+      return peak ? scaled(buffer, 0.9 / peak) : null;
+    }
+    default: return null;
+  }
 }
 /** A short decaying noise burst (a wheel joint, a freewheel click) added at sample `at`. */
 function burst(d, at, rate, length, decay, cutoff, gain) {
@@ -6032,6 +6282,7 @@ function zoomClueAt(factor, px, py) {
   el.addEventListener('dblclick', e => { if (clueEnlarged()) { e.preventDefault(); clueZoom.s > 1.01 ? resetClueZoom() : zoomClueAt(2, ...local(e)); } });
   el.addEventListener('pointerdown', e => {
     if (!clueEnlarged()) return;
+    e.preventDefault();   // dragging the photo must not start a text selection across the card
     pointers.set(e.pointerId, local(e)); el.setPointerCapture(e.pointerId); dragged = false;
     if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), s: clueZoom.s }; }
   });
@@ -6049,6 +6300,9 @@ function zoomClueAt(factor, px, py) {
   });
   const up = e => { pointers.delete(e.pointerId); if (pointers.size < 2) pinch = null; el.classList.remove('dragging'); };
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  // While the photo is held, nothing on the page selects (Safari starts a selection even with pointerdown cancelled).
+  document.addEventListener('selectstart', e => { if (pointers.size) e.preventDefault(); });
+  el.addEventListener('dragstart', e => e.preventDefault());
   el.addEventListener('click', e => { if (dragged) { e.stopPropagation(); dragged = false; } }, true);   // a drag is not a click
   $('clueZoomIn').addEventListener('click', e => { e.stopPropagation(); zoomClueAt(1.5, ...centre()); });
   $('clueZoomOut').addEventListener('click', e => { e.stopPropagation(); zoomClueAt(1 / 1.5, ...centre()); });
@@ -7980,6 +8234,10 @@ $('title').addEventListener('click', e => {
   startRoam([p.lng, p.lat]);
 });
 $('roamBack').addEventListener('click', leaveRoam);
+if (HOLIDAY.newyear || HOLIDAY.christmas) {
+  $('holidayLine').textContent = HOLIDAY.newyear ? `Happy New Year ${HOLIDAY.year}!` : 'Happy holidays! The campus is lit up for the season.';
+  $('holidayLine').classList.remove('hidden');
+}
 
 // ---------- loop ----------
 let last = performance.now(), studentsPainted = 0;
@@ -8036,7 +8294,7 @@ function frame(now) {
   // (a moving camera redraws every frame anyway).
   const falling = scene3d.layer?.precip;   // rain and snow move every frame they're drawn: about 30 a second
   // Students, traffic and swaying trees keep moving: about 20 redraws a second (30 in rain or snow).
-  if ((scene3d.layer?.students || scene3d.layer?.traffic || falling) && now - studentsPainted >= (falling ? 33 : 50)) {
+  if ((scene3d.layer?.students || scene3d.layer?.traffic || falling || (HOLIDAY.christmas && scene3d.layer)) && now - studentsPainted >= (falling ? 33 : 50)) {
     studentsPainted = now; map.triggerRepaint();
   }
   if (WEATHER?.live && WEATHER.kind === 'storm') stormTick(now);
