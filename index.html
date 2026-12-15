@@ -583,6 +583,17 @@
     #title .titleTop { padding-top: max(56px, 12vh); }
   }
   @media (prefers-reduced-motion: reduce) { #title *, #title { animation: none !important; } }
+  /* ---------- ads (website only, see ADSENSE): a labelled box on the title and results screens, never in a round ---------- */
+  .adSlot { width: 100%; max-width: 440px; margin: 4px auto 0; padding: 4px; box-sizing: border-box; background: #0b0d1e99;
+    border: 2px solid #fff8e722; border-radius: 6px; text-align: center; }
+  .adSlot.hidden, .adSlot:has(ins[data-ad-status="unfilled"]) { display: none; }
+  .adSlot::before { content: 'Advertisement'; display: block; margin-bottom: 2px; font-size: 9px; letter-spacing: .1em;
+    text-transform: uppercase; opacity: .55; }
+  .adSlot ins { display: block; min-height: 50px; max-height: 100px; overflow: hidden; }
+  #adResults { margin-top: 10px; }
+  #title #privacyLink { font-size: calc(10px * var(--ts)); color: var(--paper); opacity: .6; }
+  #title #privacyLink.hidden { display: none; }
+  @media (max-height: 640px) { #adTitle { display: none; } }
   /* ---------- rounded corners on every button, panel and card ---------- */
   button, .panel, input, select, kbd { border-radius: 6px; }
   /* Phones: a double tap anywhere (a panel, a label, between buttons) must never zoom the page; the map and the clue
@@ -812,6 +823,8 @@
     <p id="modeNote"></p>
     <div class="titleLinks"><button id="practiceBtn" class="link" type="button">Practice</button><button id="viewDailyResult" class="link hidden" type="button">Today's result</button></div>
     <p id="loading">Loading campus…</p>
+    <div id="adTitle" class="adSlot hidden" aria-label="Advertisement"></div>
+    <a id="privacyLink" class="hidden" href="privacy.html" target="_blank" rel="noopener">Privacy</a>
   </div>
 </section>
 
@@ -972,6 +985,7 @@
   </table>
   <p id="saveError" class="hidden"></p>
   <div id="wiki" class="hidden"><img id="wikiImg" alt=""><div><b id="wikiTitle"></b><p id="wikiText"></p><a id="wikiLink" target="_blank" rel="noopener noreferrer">Read on Wikipedia ↗</a></div></div>
+  <div id="adResults" class="adSlot hidden" aria-label="Advertisement"></div>
   </div>
   <div class="buttons"><button id="replayBtn" class="secondary">Replay route</button><button id="shareBtn" class="secondary">Share</button><button id="againBtn">Play again</button></div>
 </aside>
@@ -992,6 +1006,31 @@ const DEBUG = params.get('debug') === '1';
 // Without the Java server (e.g. on GitHub Pages) the page plays with an in-browser copy of the rules.
 const STATIC = params.get('static') === '1' || !['127.0.0.1', 'localhost'].includes(location.hostname);
 const $ = id => document.getElementById(id);
+/**
+ * Google AdSense, on the public website only (never the Java app, localhost or a round in progress): one ad on the
+ * title screen and one at the foot of the results. Leave `client` empty to show none. `client` is the publisher id
+ * (ca-pub-…); each slot id comes from an ad unit made in AdSense (Ads > By ad unit > Display ads). tools/static_site.py
+ * writes ads.txt from `client`. Consent for EEA/UK/Swiss visitors is Google's own banner (AdSense > Privacy &
+ * messaging), which the script shows by itself. ?ads=test shows test ads anywhere, which are never paid.
+ */
+const ADSENSE = { client: '', title: '', results: '' };
+const ADS_ON = !!ADSENSE.client && (params.get('ads') === 'test' || /(^|\.)campuzzle\.com$/.test(location.hostname));
+let adScript = null;
+function showAd(where) {
+  const box = $(where === 'title' ? 'adTitle' : 'adResults');
+  if (!ADS_ON || !ADSENSE[where] || !box || box.dataset.filled) return;   // one ad per slot per visit, no refreshing
+  adScript ??= document.head.appendChild(Object.assign(document.createElement('script'), { async: true, crossOrigin: 'anonymous',
+    src: 'https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=' + ADSENSE.client }));
+  box.classList.remove('hidden');
+  if (!box.offsetWidth) { box.classList.add('hidden'); return; }   // an ad laid out at zero width never fills: try next time
+  const ins = Object.assign(document.createElement('ins'), { className: 'adsbygoogle' });
+  Object.assign(ins.dataset, { adClient: ADSENSE.client, adSlot: ADSENSE[where], adFormat: 'horizontal', fullWidthResponsive: 'true' });
+  if (params.get('ads') === 'test') ins.dataset.adtest = 'on';
+  box.dataset.filled = '1';
+  box.appendChild(ins);
+  (window.adsbygoogle = window.adsbygoogle || []).push({});
+}
+if (ADS_ON) $('privacyLink').classList.remove('hidden');
 // History and Stats: from the Java app's saved rounds, or on the website from this browser (localSaves).
 $('historyBtn').classList.remove('hidden');
 $('historyBtn').addEventListener('click', openHistory);
@@ -5382,12 +5421,15 @@ function weatherSynth(ctx, id) {
   const gusts = (rate, hz) => { let g = 0; const a = lpA(hz, rate); return () => (g += a * (noise() * 30 - g)); };
   switch (id) {
     case 'ambience-rain': return scaled(synthLoop(ctx, 12, (d, rate) => {
-      let hi = 0, lo = 0;
-      const a1 = lpA(3200, rate), a2 = lpA(350, rate), swell = gusts(rate, 0.25);
-      for (let i = 0; i < d.length; i++) { const w = noise(); hi += a1 * (w - hi); lo += a2 * (w - lo); d[i] = (hi - lo) * (0.8 + 0.2 * Math.tanh(swell())); }
-      for (let k = 0, n = d.length / rate * 55; k < n; k++)   // drops on pavement and leaves
-        burst(d, Math.floor(Math.random() * d.length), rate, 0.03, 0.004 + Math.random() * 0.006, 1800 + Math.random() * 3500, 0.3 + Math.random() * 0.9);
-    }), 0.55);
+      // A soft, steady wash, like tyres swishing on a wet road but at one constant pitch: noise through a gentle
+      // two-pole band around 300 Hz - 1.2 kHz, with only a slight, slow swell in loudness (never in pitch), no drops.
+      let a = 0, b = 0, lo = 0;
+      const aHi = lpA(1200, rate), aLo = lpA(300, rate), swell = gusts(rate, 0.15);
+      for (let i = 0; i < d.length; i++) {
+        a += aHi * (noise() - a); b += aHi * (a - b); lo += aLo * (b - lo);
+        d[i] = (b - lo) * (0.92 + 0.08 * Math.tanh(swell()));
+      }
+    }), 0.5);
     case 'ambience-snow': return scaled(synthLoop(ctx, 14, (d, rate) => {
       let y = 0, z = 0;
       const a1 = lpA(900, rate), a2 = lpA(120, rate), swell = gusts(rate, 0.12);
@@ -6088,6 +6130,7 @@ async function finish(result, saveError, shown = false) {
   lookAroundMode();
   fillResults(result, saveError);
   show('results');
+  showAd('results');
   sound('results');
   coachEvent('done');
 }
@@ -8481,7 +8524,7 @@ function flashVignette(color) {
   v.style.opacity = 1;
   setTimeout(() => (v.style.opacity = 0), 900);
 }
-const show = id => $(id).classList.remove('hidden');
+const show = id => { $(id).classList.remove('hidden'); if (id === 'title') showAd('title'); };
 const hide = id => $(id).classList.add('hidden');
 // You don't walk: you look around where you are and travel with the map. Every in-round phase is a look-around phase.
 const LOOK_PHASES = new Set(['walk', 'zone', 'hint', 'guess', 'done', 'roam']);
@@ -8796,6 +8839,7 @@ for (const card of document.querySelectorAll('.hintcard')) {
   // First visit (no campus chosen yet): open on the map of Canada.
   if (!params.get('campus') && !homeCampus() && campusIndex.length > 6) { showCanada('home', true); pickNearest(true); }
   $('loading').textContent = '';
+  showAd('title');
   setInterval(syncPosition, 150);
   try {   // back from a practice: straight into a real round
     if (sessionStorage.getItem('autostart')) {
