@@ -4083,11 +4083,7 @@ function buildingLayer() {
       // Reused every frame: allocating these per frame made the garbage collector stutter.
       const t = this.temp || (this.temp = { size: new THREE.Vector2(), inverse: new THREE.Matrix4(), eye: new THREE.Vector4() });
       this.camera.projectionMatrix.fromArray(matrix).multiply(model);
-      const canvas = this.map.getCanvas(), size = this.renderer.getSize(t.size);
-      if (size.x !== canvas.width || size.y !== canvas.height) {
-        this.renderer.setPixelRatio(1);
-        this.renderer.setSize(canvas.width, canvas.height, false);
-      }
+      const canvas = this.fitCanvas();
       VIEW_HEIGHT.value = canvas.height;
       VIEW_WIDTH.value = canvas.width;
       this.aimSun();
@@ -4165,9 +4161,22 @@ function buildingLayer() {
       this.renderer.render(this.occluders, this.camera);
       this.renderer.render(mascot, this.camera);
     },
+    /** Draw at the map's canvas size, checked by every pass. Only the viewport changes: the map owns the canvas.
+     *  (This used to call setPixelRatio(1) then setSize, and setPixelRatio writes the renderer's old size back into the
+     *  canvas: after any resize the canvas went back to its old size while the map drew at the new one, so the 3D
+     *  world, the roads and the two halves of the finish beam drifted apart, worse with every zoom.) */
+    fitCanvas() {
+      const canvas = this.map.getCanvas(), w = canvas.width, h = canvas.height;
+      if (this.fitW !== w || this.fitH !== h) {
+        this.fitW = w; this.fitH = h;
+        this.renderer.setViewport(0, 0, w, h);   // the renderer's pixel ratio stays at its default, 1
+      }
+      return canvas;
+    },
     /** Draws the lawns, from 'lawns-3d' (a map layer under the rings and zone), with this layer's renderer. */
     renderLawns(matrix) {
       if (!this.renderer || !this.lawnScene) return;
+      this.fitCanvas();
       this.camera.projectionMatrix.fromArray(matrix).multiply(model);
       this.renderer.resetState();
       const shadows = this.renderer.shadowMap.enabled;
@@ -4180,6 +4189,7 @@ function buildingLayer() {
     },
     renderHaze(matrix) {
       if (!this.renderer || !this.hazeScene) return;
+      this.fitCanvas();
       this.camera.projectionMatrix.fromArray(matrix).multiply(model);
       this.renderer.resetState();
       this.renderer.render(this.hazeScene, this.camera);
@@ -4206,6 +4216,12 @@ function buildingLayer() {
 }
 
 // ---------- map ----------
+/**
+ * A line as wide on the ground at every zoom, like the lawns and buildings it lies between: {@code px} wide at zoom 19
+ * (the 3D view's usual zoom), doubling with each zoom level. (Widths that grew slower than the map, and stopped
+ * growing past zoom 19, made streets look too wide zoomed out and a thread zoomed in.)
+ */
+const groundWidth = px => ['interpolate', ['exponential', 2], ['zoom'], 10, px / 512, 24, px * 32];
 function buildStyle() {
   return {
     version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
@@ -4232,14 +4248,14 @@ function buildStyle() {
         filter: ['all', ['==', ['get', 'class'], 'pier'], ['==', ['geometry-type'], 'Polygon']], paint: { 'fill-color': '#9a7650' } },
       { id: 'pier', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 13,
         filter: ['all', ['==', ['get', 'class'], 'pier'], ['==', ['geometry-type'], 'LineString']],
-        paint: { 'line-color': '#9a7650', 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, 1.5, 19, 20] } },
+        paint: { 'line-color': '#9a7650', 'line-width': groundWidth(20) } },
       { id: 'sidewalk', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 14,
         filter: ['!', ['in', ['get', 'class'], ['literal', ['path', 'track', 'rail', 'transit', 'pier', 'ferry']]]],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': '#c9c5bb', 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, 4, 19, 48] } },
+        paint: { 'line-color': '#c9c5bb', 'line-width': groundWidth(48) } },
       { id: 'road', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 10,
         filter: ['!', ['in', ['get', 'class'], ['literal', ['path', 'track', 'pier', 'ferry']]]],
-        paint: { 'line-color': '#55545a', 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 14, 2, 19, 26] } },
+        paint: { 'line-color': '#55545a', 'line-width': groundWidth(26) } },
     ],
   };
 }
@@ -4346,7 +4362,7 @@ function addGameLayers() {
   map.addSource('walkways', { type: 'geojson', data: fc(pack.walkways.edges.map(([a, b]) => ({ type: 'Feature', properties: {},
     geometry: { type: 'LineString', coordinates: [pack.walkways.nodes[a], pack.walkways.nodes[b]] } }))) });
   map.addLayer({ id: 'walkways', type: 'line', source: 'walkways', layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': '#d6d1c4', 'line-width': ['interpolate', ['exponential', 2], ['zoom'], 15, 1.5, 19, 12], 'line-opacity': 0.95 } });
+    paint: { 'line-color': '#d6d1c4', 'line-width': groundWidth(12), 'line-opacity': 0.95 } });
 
   map.addSource('routes', { type: 'geojson', data: fc([]) });
   // Your route: solid. Shortest route (kind 'shortest'): dashed, on top, so both show where they overlap.
