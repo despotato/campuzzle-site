@@ -5856,10 +5856,49 @@ function nearbyOpen(p, metres = 12) {
   }
   return null;
 }
+/**
+ * Which open cells connect: cells you can walk between share a number. Four-way, which matches the route's rule
+ * (a diagonal step never cuts a corner), so a courtyard closed in by buildings is its own region. Worked out once
+ * per campus.
+ */
+function groundRegions() {
+  if (grid.regionFor === grid.blocked) return grid.region;
+  const n = grid.cols * grid.rows, region = new Int32Array(n), stack = new Int32Array(n);
+  let next = 0;
+  for (let i = 0; i < n; i++) {
+    if (grid.blocked[i] || region[i]) continue;
+    region[i] = ++next;
+    let top = 0; stack[top++] = i;
+    while (top) {
+      const cell = stack[--top], c = cell % grid.cols;
+      for (const nb of [c > 0 ? cell - 1 : -1, c < grid.cols - 1 ? cell + 1 : -1, cell - grid.cols, cell + grid.cols]) {
+        if (nb >= 0 && nb < n && !grid.blocked[nb] && !region[nb]) { region[nb] = next; stack[top++] = nb; }
+      }
+    }
+  }
+  grid.region = region; grid.regionFor = grid.blocked;
+  return region;
+}
+const cellOf = p => rowOf(p[1]) * grid.cols + colOf(p[0]);
+/** Open ground you can walk to from where you stand (not, say, a courtyard closed in by buildings). */
+function reachable(p) {
+  if (!p || !isOpen(p) || !game.pos || !isOpen(game.pos)) return !!p && isOpen(p);
+  const region = groundRegions();
+  return region[cellOf(p)] === region[cellOf(game.pos)];
+}
+/** The nearest spot to p you can walk to, within {@code metres}; p itself if you can. */
+function nearestReachable(p, metres = 60) {
+  if (reachable(p)) return p;
+  for (let r = 1.5; r <= metres; r += 1.5) {
+    const steps = Math.max(12, Math.ceil(2 * Math.PI * r / 1.5));
+    for (let i = 0; i < steps; i++) { const q = offsetPt(p, i * 360 / steps, r); if (reachable(q)) return q; }
+  }
+  return null;
+}
 /** In 3D a tap on a wall lands on the ground behind it: step back towards you to the open ground in front. */
 function inFrontOf(p) {
   const d = distOf(p, game.pos), back = bearingOf(p, game.pos);
-  for (let m = 1.5; m < d; m += 1.5) { const q = offsetPt(p, back, m); if (isOpen(q)) return q; }
+  for (let m = 1.5; m < d; m += 1.5) { const q = offsetPt(p, back, m); if (reachable(q)) return q; }
   return nearbyOpen(p);
 }
 const metresToPx = () => 512 * Math.pow(2, map.getZoom()) / (40075016.686 * Math.cos(map.getCenter().lat * Math.PI / 180));
@@ -5901,7 +5940,8 @@ function placePreview() {
   coachDodge(pin);
   tag.textContent = game.travelling ? 'Walking…' : TOUCH ? 'Tap again to walk here' : 'Click again to walk here';
   tag.classList.remove('hidden');
-  const width = tag.offsetWidth, x = pin.x + 14 + width > innerWidth - 8 ? pin.x - 14 - width : pin.x + 14;   // flip left at the edge
+  // Beside the pin, flipped left at the edge; on the map, clear of the flat diamond (it reaches about 21 px each side).
+  const gap = game.mapView ? 26 : 14, width = tag.offsetWidth, x = pin.x + gap + width > innerWidth - 8 ? pin.x - gap - width : pin.x + gap;
   tag.style.transform = `translate(${Math.round(Math.max(8, x))}px, ${Math.round(pin.top - 34)}px)`;
   if (game.mapView) {
     flat.style.transform = `translate(${Math.round(pin.x)}px, ${Math.round(pin.foot)}px)`;
@@ -5949,6 +5989,7 @@ function onMapTap(e) {
   let to = [e.lngLat.lng, e.lngLat.lat];
   if (distOf(to, game.pos) > 1500) { toast('Tap the ground', 'cold', 'Tap somewhere on the ground to drop a pin.'); return; }
   if (!isOpen(to)) to = game.mapView ? nearbyOpen(to) : inFrontOf(to);
+  if (to && !reachable(to)) to = nearestReachable(to);   // e.g. a closed courtyard: the nearest ground you can walk to
   if (!to || distOf(to, game.pos) < 3) { toast("Can't go there", 'cold', 'Tap a path or open ground.'); sound('blocked'); return; }
   game.preview = to;
   $('travelCursor').classList.add('hidden');
@@ -8791,21 +8832,48 @@ function showBuildingResults() {
   if (query.trim() && !found.length) list.append(Object.assign(document.createElement('li'), { className: 'none', textContent: 'No building by that name' }));
   list.classList.toggle('hidden', !query.trim());
 }
+/**
+ * The map's free space for a search: clear of its panels (the map panel, the search box, along the bottom on phones)
+ * and with room above for the pin's diamond.
+ */
+function searchPadding() {
+  const pad = { top: 40, bottom: 40, left: 40, right: 40 };
+  for (const id of ['mapTitle', 'buildingFind', 'hud']) {
+    const r = $(id)?.getBoundingClientRect();
+    if (!r || !r.height) continue;
+    if (r.top > innerHeight / 2) pad.bottom = Math.max(pad.bottom, Math.round(innerHeight - r.top + 24));
+    else pad.top = Math.max(pad.top, Math.round(r.bottom + 24));
+  }
+  pad.top += 56;   // the diamond stands 50 px above its spot
+  if (pad.top + pad.bottom > innerHeight - 80) pad.top = pad.bottom = Math.max(20, Math.floor((innerHeight - 80) / 2));
+  return pad;
+}
 /** Flies the map to the building, flashes it, and drops the pin on open ground beside it (tap the pin to walk). */
 function goToBuilding(b) {
   $('buildingSearch').value = ''; $('buildingResults').classList.add('hidden'); $('buildingSearch').blur();
   const top = roofPoint(b) || b.center;
-  easeTo({ center: top, zoom: Math.max(map.getZoom(), 17.6), duration: 700 });
+  // The first ground you can walk to from the building towards you (your side of it); failing that, the nearest
+  // anywhere. Open ground alone isn't enough: a courtyard closed in by the building is open but out of reach.
+  let spot = null;
+  if (canWalk() && !game.travelling) {
+    const d = distOf(top, game.pos), back = bearingOf(top, game.pos);
+    for (let m = 1.5; m < Math.min(d, 120) && !spot; m += 1.5) { const q = offsetPt(top, back, m); if (reachable(q)) spot = q; }
+    spot = spot || nearestReachable(top, 90);
+  }
+  // Only a pin that a walk will reach (the same route a walk takes; a long way round can run out of search).
+  const pinned = spot && distOf(spot, game.pos) >= 3 && distOf(spot, game.pos) <= 1500 && !!LocalRules.route(game.pos, spot);
+  // Frame the building and the pin together, clear of the panels (on a phone the pin could land under 3D view).
+  let view = { center: top, zoom: Math.max(map.getZoom(), 17.6) };
+  if (pinned) {
+    const fit = map.cameraForBounds([[Math.min(top[0], spot[0]), Math.min(top[1], spot[1])], [Math.max(top[0], spot[0]), Math.max(top[1], spot[1])]],
+      { padding: searchPadding(), bearing: map.getBearing() });
+    if (fit) view = { center: fit.center, zoom: Math.min(view.zoom, fit.zoom) };
+  }
+  easeTo({ ...view, duration: 700 });
   pulse(top, '#ffd23f', 4, 30, 900, 5);
   tintBuilding(b.id, '#ffd23f'); map.triggerRepaint();
   setTimeout(() => { refreshHighlights(); map.triggerRepaint(); }, 900);
-  if (!canWalk() || game.travelling) return;
-  // The first open ground from the building towards you (your side of it); failing that, the nearest anywhere.
-  let spot = null;
-  const d = distOf(top, game.pos), back = bearingOf(top, game.pos);
-  for (let m = 1.5; m < Math.min(d, 120) && !spot; m += 1.5) { const q = offsetPt(top, back, m); if (isOpen(q)) spot = q; }
-  spot = spot || nearbyOpen(top, 90);
-  if (spot && distOf(spot, game.pos) >= 3 && distOf(spot, game.pos) <= 1500) {
+  if (pinned) {
     game.preview = spot;
     drawPin(calm() ? 0 : 7);
     dropPin();
@@ -8932,6 +9000,7 @@ function canDraw3D() {
   renderLookChoice();
   buildGrid(pack.bounds, pack.buildings);
   openPassages(pack.passages);
+  groundRegions();   // which ground connects, worked out now rather than on the first tap
   addGameLayers();
   applyLookToMap();
   addCampusLayers();
