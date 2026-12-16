@@ -6,6 +6,9 @@
 <title>Campuzzle</title>
 <!-- Favicon: a 16x16 pixel thermometer, cold blue on top, hot red at the bulb. -->
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%231b1f3a'/%3E%3Cg shape-rendering='crispEdges'%3E%3Crect x='3' y='5' width='9' height='9' fill='%23ffd23f'/%3E%3Crect x='6' y='2' width='3' height='3' fill='%23ffd23f'/%3E%3Crect x='12' y='8' width='3' height='3' fill='%23ffd23f'/%3E%3Crect x='5' y='7' width='2' height='2' fill='%23ff4d2e'/%3E%3Crect x='8' y='10' width='2' height='2' fill='%236f8cff'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
 <meta name="description" content="Campuzzle: find the hidden zone on a real 3D campus, then name the building. A daily geography puzzle for 24 Canadian university campuses, plus Harvard.">
 <meta name="theme-color" content="#1b1f3a">
 <meta property="og:title" content="Campuzzle">
@@ -21,9 +24,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Silkscreen&display=swap" rel="stylesheet">
 <!-- Pinned with integrity hashes: if the CDN ever served different code, the browser would refuse it. -->
-<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
-<script src="https://unpkg.com/three@0.158.0/build/three.min.js" integrity="sha384-5UGTcMIxVUKFeJH0zOS3lqMAZNBG+fCXJbi3UglUq6ABO4MQJu6rxNa+MPP+qtwq" crossorigin="anonymous"></script>
+<link href="vendor/maplibre-gl.css" rel="stylesheet" integrity="sha384-MinO0mNliZ3vwppuPOUnGa+iq619pfMhLVUXfC4LHwSCvF9H+6P/KO4Q7qBOYV5V" crossorigin="anonymous">
+<script src="vendor/maplibre-gl.js" integrity="sha384-SYKAG6cglRMN0RVvhNeBY0r3FYKNOJtznwA0v7B5Vp9tr31xAHsZC0DqkQ/pZDmj" crossorigin="anonymous"></script>
+<script src="vendor/three.min.js" integrity="sha384-5UGTcMIxVUKFeJH0zOS3lqMAZNBG+fCXJbi3UglUq6ABO4MQJu6rxNa+MPP+qtwq" crossorigin="anonymous"></script>
 <style>
   :root {
     --ink: #1b1f3a; --paper: #fff8e7; --hot: #ff4d2e; --warm: #ff9f1c; --cool: #4cc9f0; --cold: #6f8cff;
@@ -118,10 +121,13 @@
   #stages { font-size: calc(9px * var(--ts)); display: flex; gap: 4px; align-items: center; white-space: nowrap; }
   #stages b { opacity: .45; font-weight: normal; }
   #stages b.on { opacity: 1; color: var(--gold); font-weight: bold; }
-  /* Practice coach: one short line at a time, top centre (below the map panel when the map is open). */
+  /* Practice coach: one short line at a time, top centre. */
   #coach { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); width: min(520px, calc(100vw - 24px));
     z-index: 7; display: grid; gap: 4px; padding: 8px 12px; }
-  body:has(#mapTitle:not(.hidden)) #coach { top: 112px; }
+  /* On the map it sits low, above Check here / 3D view, clear of the building search; it steps aside while the
+     search's results or the radar are open (they say what to do themselves). */
+  body:has(#mapTitle:not(.hidden)) #coach { top: auto; bottom: 84px; }
+  body:has(#buildingResults:not(.hidden)) #coach, body:has(#radarCard:not(.hidden)) #coach { display: none; }
   #coach.hidden { display: none; }
   /* Stage 2: the hint banner takes the top centre, so the coach moves to the bottom. */
   #coach.low { top: auto; bottom: 16px; }
@@ -309,7 +315,7 @@
   /* Google's place card (top-left) could name the street, so the embed sits 80 px higher and that strip is cut off;
      Google's logo, credit and terms along the bottom stay in view. */
   .cluePhoto iframe { position: absolute; left: 0; top: -80px; width: 100%; height: calc(100% + 80px); border: 0; }
-  .cluePhoto .shield { position: absolute; inset: 0; cursor: default; }
+  .cluePhoto .shield { position: absolute; inset: 0 0 22px 0; cursor: default; }   /* Google's credit strip stays usable */
   #clueThumb.icon .cluePhoto { aspect-ratio: auto; height: 44px; background: #0b0d1e no-repeat center / 32px 32px
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 11' shape-rendering='crispEdges'%3E%3Cpath fill='%23fff8e7' d='M1 3h9v6H1zM3 2h3v1H3z'/%3E%3Cpath fill='%231b1f3a' d='M4 4h3v4H4z'/%3E%3Cpath fill='%234cf0d4' d='M5 5h1v2H5z'/%3E%3Cpath fill='%23ffd23f' d='M8 4h1v1H8z'/%3E%3C/svg%3E"); }
   #clueWords { font-size: calc(18px * var(--ts)); line-height: 1.5; color: var(--gold); margin: 12px 0 4px; }
@@ -598,6 +604,7 @@
     text-transform: uppercase; opacity: .55; }
   .adSlot ins { display: block; min-height: 50px; max-height: 100px; overflow: hidden; }
   #adResults { margin-top: 10px; }
+  #title #loading.fatal { max-width: 34em; margin-inline: auto; line-height: 1.4; }
   #title #privacyLink { font-size: calc(10px * var(--ts)); color: var(--paper); opacity: .6; }
   #title #privacyLink.hidden { display: none; }
   @media (max-height: 640px) { #adTitle { display: none; } }
@@ -660,6 +667,9 @@
   #tutText { margin: 0 0 4px; font-size: calc(13px * var(--ts)); line-height: 1.6; }
   #tutorial .buttons { justify-content: center; }
   #tutorial .buttons .hidden { display: none; }
+  #tutorial .buttons .invisible { visibility: hidden; }
+  #tutorial .card { display: flex; flex-direction: column; }
+  #tutorial .card .buttons { margin-top: auto; }
   #tutorial .buttons button { min-width: 110px; }
   .tA { position: relative; height: 110px; border-radius: 8px; background: #6e954d; overflow: hidden;
     background-image: linear-gradient(#0000 47%, #c9c2ad 47% 53%, #0000 53%), linear-gradient(90deg, #0000 47%, #c9c2ad 47% 53%, #0000 53%); }
@@ -831,7 +841,7 @@
     <div class="titleLinks"><button id="practiceBtn" class="link" type="button">Practice</button><button id="viewDailyResult" class="link hidden" type="button">Today's result</button></div>
     <p id="loading">Loading campus…</p>
     <div id="adTitle" class="adSlot hidden" aria-label="Advertisement"></div>
-    <a id="privacyLink" class="hidden" href="privacy.html" target="_blank" rel="noopener">Privacy</a>
+    <a id="privacyLink" href="privacy.html" target="_blank" rel="noopener">Privacy</a>
   </div>
 </section>
 
@@ -940,7 +950,7 @@
     <div class="setRow"><label class="label" for="volBg">Background volume</label>
       <div class="setCtl inline"><input type="range" id="volBg" min="0" max="1" step="0.05" value="1"><small id="volBgValue">100%</small></div></div>
     <div class="setRow"><span class="label">Home</span>
-      <div class="setCtl"><button class="secondary" id="changeHomeBtn" type="button">Change university</button></div></div>
+      <div class="setCtl"><button class="secondary" id="changeHomeBtn" type="button">Change home campus</button></div></div>
     <div class="setRow"><span class="label">Saves</span>
       <div class="setCtl"><div class="inline"><button class="secondary" id="saveExport" type="button">Export</button><button class="secondary" id="saveImport" type="button">Import</button></div>
         <input type="file" id="saveFile" accept="application/json,.json" hidden><small class="setSub" id="saveNote">Kept in this browser</small></div></div>
@@ -1006,6 +1016,14 @@
 </aside>
 
 <script>
+// If the map or 3D library didn't download, the game script below stops early: say so instead of "Loading campus…".
+addEventListener('DOMContentLoaded', () => {
+  if (typeof THREE !== 'undefined' && typeof maplibregl !== 'undefined') return;
+  const l = document.getElementById('loading');
+  if (l) { l.textContent = "Couldn't load the game's 3D libraries. Check your connection (or an ad or script blocker) and reload."; l.classList.add('fatal'); }
+});
+</script>
+<script>
 "use strict";
 const params = new URLSearchParams(location.search);
 const PIX = Math.min(1, Math.max(0.15, Number(params.get('pix')) || 0.3));
@@ -1037,7 +1055,6 @@ function showAd(where) {
   box.appendChild(ins);
   (window.adsbygoogle = window.adsbygoogle || []).push({});
 }
-if (ADS_ON) $('privacyLink').classList.remove('hidden');
 // History and Stats: from the Java app's saved rounds, or on the website from this browser (localSaves).
 $('historyBtn').classList.remove('hidden');
 $('historyBtn').addEventListener('click', openHistory);
@@ -3553,7 +3570,11 @@ async function loadTraffic() {
     && p[0] >= b.west && p[0] <= b.east && p[1] >= b.south && p[1] <= b.north;
   const rows = await fetch(`${SHARED_TRAILS.url}?campus_id=eq.${encodeURIComponent(pack.id)}&select=points&order=recorded_at.desc&limit=80`,
     { headers: { apikey: SHARED_TRAILS.key } }).then(r => r.ok ? r.json() : []).catch(() => []);
-  setStudents((Array.isArray(rows) ? rows : []).map(r => r?.points).filter(t => Array.isArray(t) && t.length >= 2 && t.every(onCampus)));
+  // The database checks trails as they arrive (supabase/foot_trails.sql); this drops anything odd that slipped in:
+  // too many points, a jump no walk makes, or longer than a round's walk.
+  const plausible = t => Array.isArray(t) && t.length >= 2 && t.length <= TRAIL_POINTS && t.every(onCampus)
+    && t.every((p, i) => i === 0 || distOf(t[i - 1], p) <= 800) && t.reduce((m, p, i) => i ? m + distOf(t[i - 1], p) : 0, 0) <= 6000;
+  setStudents((Array.isArray(rows) ? rows : []).map(r => r?.points).filter(plausible));
 }
 /** Adds this round's walk to the shared trails: thinned to a point every 8 m, nothing else about the round. */
 function shareTrail(route) {
@@ -3563,6 +3584,8 @@ function shareTrail(route) {
   if (kept.at(-1) !== route.at(-1)) kept.push(route.at(-1));
   const points = kept.slice(-TRAIL_POINTS).map(([lon, lat]) => [Math.round(lon * 1e6) / 1e6, Math.round(lat * 1e6) / 1e6]);
   if (points.length < 2) return;
+  if (Date.now() - (Number(store.get('trailSharedAt')) || 0) < 30000) return;   // one trail per 30 s from this browser
+  store.set('trailSharedAt', String(Date.now()));
   fetch(SHARED_TRAILS.url, { method: 'POST', headers: { apikey: SHARED_TRAILS.key, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify({ campus_id: pack.id, points }) }).catch(() => {});   // best effort: a failure never affects the round
 }
@@ -4951,6 +4974,7 @@ function checkHeadline(b) {
 }
 async function doCheck() {
   if (game.phase !== 'walk' || game.travelling || game.checking) return;
+  if (practice.on && !practice.step) return;   // the practice coaches the first check: wait for its step 1
   if (game.checksLeft <= 0 && !(game.armedSearch && performance.now() - game.armedSearch < 3000)) {
     game.armedSearch = performance.now();
     sound('final-search-armed');
@@ -5840,7 +5864,11 @@ const metresToPx = () => 512 * Math.pow(2, map.getZoom()) / (40075016.686 * Math
 /** Screen positions of the pin's foot and top (the top rises with the camera's tilt). */
 function pinOnScreen() {
   const foot = map.project(game.preview);
-  const lift = game.mapView ? 0 : PIN_HEIGHT * metresToPx() * Math.sin(map.getPitch() * Math.PI / 180);
+  if (game.mapView) return { x: foot.x, foot: foot.y, top: foot.y };
+  // The scale at the pin itself, not the screen centre (in perspective, nearer pins are bigger): 10 m across the view.
+  const side = map.project(offsetPt(game.preview, map.getBearing() + 90, 10));
+  const pxPerMetre = Math.hypot(side.x - foot.x, side.y - foot.y) / 10;
+  const lift = (PIN_HEIGHT + 3) * pxPerMetre * Math.sin(map.getPitch() * Math.PI / 180);   // + the diamond and its cap
   return { x: foot.x, foot: foot.y, top: foot.y - lift };
 }
 function onPreviewPin(point) {
@@ -5905,7 +5933,7 @@ function onMapTap(e) {
   sound('pin-drop');
   coachEvent('previewed');
 }
-$('pinTag').addEventListener('click', () => { if (game.preview) travelTo(game.preview); });
+$('pinTag').addEventListener('click', () => { if (game.preview && canWalk() && !game.travelling) (game.phase === 'roam' ? roamTo : travelTo)(game.preview); });
 /** Keeps the map clear of its own panel (at the top, or along the bottom on phones) so no pin hides under it. */
 function mapPadding() {
   const r = $('mapTitle').getBoundingClientRect(), pad = { top: 40, bottom: 40, left: 40, right: 40 };
@@ -6010,11 +6038,12 @@ function enterZone(zone) {
 const HINT_TAG_LABELS = {
   appearance: 'Appearance', 'campus-life': 'Campus life', history: 'History', name: 'Name', location: 'Location',
 };
+const HINT_CARD_LABELS = { easy: 'What you can see', normal: 'What students know', hard: 'Campus history' };
 function revealHintCard(card, hint) {
   for (const c of document.querySelectorAll('.hintcard')) c.classList.add(c === card ? 'flipped' : 'faded');
   card.innerHTML = '<div><div class="lvl"></div><div class="who"></div><p class="text"></p></div>';
   card.querySelector('.lvl').textContent = hint.level.toUpperCase() + ' ×' + hint.multiplier;
-  card.querySelector('.who').textContent = HINT_TAG_LABELS[hint.tag] || '';
+  card.querySelector('.who').textContent = HINT_CARD_LABELS[hint.level] || HINT_TAG_LABELS[hint.tag] || '';   // what the card promised
   card.querySelector('.text').textContent = hint.hint;
 }
 
@@ -6187,7 +6216,9 @@ async function fillResults(r, saveError) {
     tr.append(a, b); tally.append(tr);
   }
   countUp($('total'), sc.total);
-  $('walked').textContent = fmt(r.metresWalked);
+  // The score compares the walk to the zone with the shortest way; the HUD counted every step, so give that too.
+  $('walked').textContent = fmt(r.metresWalked) + (r.secondsToZone != null && r.metresWalkedInAll > r.metresWalked + 5
+    ? ` (${fmt(r.metresWalkedInAll)} in all)` : '');
   $('walked').previousElementSibling.textContent = r.secondsToZone == null ? 'Walked' : 'Walked to the zone';
   $('shortest').textContent = fmt(r.shortestMetres);
   $('zoneTime').textContent = r.secondsToZone == null ? '—' : clock(r.secondsToZone);
@@ -6256,9 +6287,9 @@ function paintPhoto(el, photo) {
   if (el.id === 'cluePhoto') { const layer = document.createElement('span'); layer.className = 'zoomLayer'; el.append(layer); resetClueZoom(); }
 }
 /**
- * A Street View embed, locked to its camera angle: a clear shield stops players walking off to read street signs,
- * covering Google's credit strip too: its links stay visible, but "Report a problem" and "Map data" would open Google
- * Maps at the exact spot and give the answer away.
+ * A Street View embed, locked to its camera angle: a clear shield stops players walking off to read street signs.
+ * It stops short of Google's credit strip: Google's terms don't allow hiding or blocking its attribution and links
+ * (Map data, Terms, Report a problem), even though Report a problem opens Google Maps at the spot.
  */
 function embedView(el, photo) {
   el.innerHTML = ''; el.style.backgroundImage = '';
@@ -6730,7 +6761,22 @@ const TUTORIAL = [
 ];
 const TOUCH = matchMedia('(pointer: coarse)').matches;
 let tutorialStep = 0;
+/** Shows a step; the card keeps the height of its tallest step, so Back and Next never move between steps. */
 function showTutorial(step) {
+  const card = $('tutorial').querySelector('.card');
+  if (!card.dataset.sized) {
+    hide('title'); show('tutorial');
+    card.style.minHeight = '';
+    let tallest = 0;
+    for (let i = 0; i < TUTORIAL.length; i++) { fillTutorial(i); tallest = Math.max(tallest, card.offsetHeight); }
+    if (tallest) { card.style.minHeight = tallest + 'px'; card.dataset.sized = innerWidth; }
+  }
+  fillTutorial(step);
+  hide('title'); show('tutorial');
+  $('tutNext').focus();
+}
+addEventListener('resize', () => { const card = $('tutorial').querySelector('.card'); if (card && card.dataset.sized != innerWidth) delete card.dataset.sized; });
+function fillTutorial(step) {
   tutorialStep = Math.max(0, Math.min(TUTORIAL.length - 1, step));
   const [title, art, text] = TUTORIAL[tutorialStep];
   const name = chosenMode === 'daily' ? 'normal' : $('difficulty').dataset.value || 'normal';
@@ -6741,12 +6787,10 @@ function showTutorial(step) {
   $('tutTitle').textContent = title;
   $('tutArt').innerHTML = art;
   $('tutText').textContent = text.replaceAll('{tap}', TOUCH ? 'Tap' : 'Click').replace('{checks}', checks);
-  $('tutBack').classList.toggle('hidden', tutorialStep === 0);
+  $('tutBack').classList.toggle('invisible', tutorialStep === 0);   // keeps its place, so Next stays put
   const last = tutorialStep === TUTORIAL.length - 1, fresh = !store.get(PRACTICE_SEEN);
   $('tutNext').textContent = last ? 'Done' : 'Next';
   if (last && fresh) $('tutText').textContent += ' New here? Try the guided round on the home screen: it walks you through it on a real campus.';
-  hide('title'); show('tutorial');
-  $('tutNext').focus();
 }
 function closeTutorial() { hide('tutorial'); show('title'); $('startBtn').focus(); }
 $('tutorialBtn').addEventListener('click', () => showTutorial(0));
@@ -7377,7 +7421,7 @@ const LocalRules = (() => {
   function finished(summary = null) {
     const t = round.target, sc = score(), short = metresShort();
     return { result: { won: round.won, target: { name: t.name, category: t.category, buildingId: round.building.id, centre: round.building.center },
-      score: sc, achievements: achievements(sc), metresShort: short == null ? null : Math.round(short), metresWalked: Math.round(metresToZone()), shortestMetres: Math.round(round.shortest.metres),
+      score: sc, achievements: achievements(sc), metresShort: short == null ? null : Math.round(short), metresWalked: Math.round(metresToZone()), metresWalkedInAll: Math.round(round.walked), shortestMetres: Math.round(round.shortest.metres),
       secondsToZone: round.zoneAt ? Math.round((round.zoneAt - round.startedAt + (round.travelMs || 0)) / 1000) : null,
       zone: { centre: round.zone.centre, radius: round.zone.radius }, checksUsed: round.checks.length,
       guessesUsed: round.guesses.length, hintLevel: round.hint, route: round.track, shortestRoute: round.shortest.points,
@@ -8069,29 +8113,39 @@ function play() {
 $('firstGuided').addEventListener('click', () => { hide('firstTime'); show('title'); startRound(true); });
 $('firstSkip').addEventListener('click', () => { store.set(PRACTICE_SEEN, '1'); markPractice(); hide('firstTime'); show('title'); startRound(); });
 $('firstTime').addEventListener('click', e => { if (e.target.id === 'firstTime') { hide('firstTime'); show('title'); } });
+const PRACTICE_STEPS = 8;
 function coach(step, text, done = false) {
+  if (step < (practice.step || 0) && !done) return;   // never back to an earlier step (e.g. a check before step 1 showed)
+  practice.step = step;
   if (text !== $('coachText').textContent) sound('coach-step');
-  $('coachStep').textContent = `Practice · step ${step} of 7`;
+  $('coachStep').textContent = `Practice · step ${step} of ${PRACTICE_STEPS}` + (step === 4 ? ' · repeat until you find the zone' : '');
   $('coachText').textContent = text;
   $('coachDone').classList.toggle('hidden', !done);
   $('coachSkip').classList.toggle('hidden', done);
   $('coach').classList.toggle('low', game.phase !== 'walk');
   show('coach');
 }
+/**
+ * Steps: 1 drop a pin, 2 walk to it, 3 check, 4 follow the temperature (pin, walk, check again: it repeats),
+ * 5 zone found, pick a hint, 6 read it, 7 guess, 8 done.
+ */
 function coachEvent(event, b) {
   if (!practice.on) return;
   const tap = TOUCH ? 'Tap' : 'Click', check = TOUCH ? 'tap Check' : 'press Space (or the Check button)';
+  const searching = game.checkCount > 0;
   if (event === 'started') coach(1, `You're the mascot. A hidden zone is nearby, and ${PHONE.matches ? 'the clue button in the corner shows' : 'the card pinned on the left is'} a clue from inside it. ${tap} the ground ahead to drop a pin.`);
-  else if (event === 'previewed') coach(game.checkCount ? 4 : 2, `${tap} the pin again to walk there. (${tap} somewhere else to move the pin.)`);
-  else if (event === 'moved') coach(game.checkCount ? 4 : 3, game.checkCount ? `Now ${check} again: warmer or colder?`
+  else if (event === 'previewed') coach(searching ? 4 : 2, `${tap} the pin again to walk there. (${tap} somewhere else to move the pin.)`);
+  else if (event === 'moved') coach(searching ? 4 : 3, searching ? `Now ${check} again: warmer or colder?`
     : `Now ${check}. The temperature says how close you are to the zone.`);
   else if (event === 'checked' && b.direction) coach(4, `${b.heat[0].toUpperCase() + b.heat.slice(1)}: still far from the zone. The radar says the zone is somewhere ${b.direction} of this spot (the gold "${b.direction[0].toUpperCase()}" on the compass marks it; click the compass to see the radar again). Drag to turn that way, drop a pin and walk there.`);
+  else if (event === 'checked' && b.trend === 'same') coach(4, 'About the same: no closer to the zone. Try heading another way, then check again.');
+  else if (event === 'checked' && b.trend !== 'warmer' && b.trend !== 'colder') coach(4, `Your first reading: ${b.heat}. Now drop a pin, walk somewhere else and check again. Warmer means you got closer.`);
   else if (event === 'checked') coach(4, b.trend === 'warmer' ? 'Warmer: closer to the zone. Keep going that way, then check again.'
     : 'Colder: farther from the zone. Head back past your warmest check (★) and try another way.');
   else if (event === 'zone') coach(5, 'Zone found! The temperature led you to the zone, not to the building. Now pick a hint card: harder hints score more.');
   else if (event === 'hint') coach(6, 'Read your hint, then press the button under the cards to start guessing.');
-  else if (event === 'guessing') coach(6, `${tap} the highlighted building that matches the hint. You have 3 guesses.`);
-  else if (event === 'done') coach(7, "That's a whole round! Your score is broken down here. Ready for a real one?", true);
+  else if (event === 'guessing') coach(7, `${tap} the highlighted building that matches the hint. You have 3 guesses.`);
+  else if (event === 'done') coach(PRACTICE_STEPS, "That's a whole round! Your score is broken down here. Ready for a real one?", true);
 }
 /** Leaves the practice: the page starts fresh and goes straight into a real round. */
 function endPractice() {
@@ -8129,6 +8183,7 @@ async function startRound(practiceRound = false) {
   // Practice never touches the daily, so it starts even when today's daily is done (Start is disabled then).
   if (game.phase !== 'title' || (practiceRound !== true && $('startBtn').disabled)) return;
   practice.on = practiceRound === true;
+  practice.step = 0;
   if (!practice.on && chosenMode === 'daily' && !STATIC && serverDaily?.status === 'inProgress') {
     game.phase = 'starting'; syncMenuMusic();   // Enter on the focused button also clicks it: only one resume may run
     const r = await api('resumeDaily', { campus: pack.id });
@@ -8782,7 +8837,20 @@ for (const card of document.querySelectorAll('.hintcard')) {
 }
 
 // ---------- boot ----------
+/** True when this browser can draw the 3D campus (WebGL, and the map and 3D libraries loaded). */
+function canDraw3D() {
+  if (typeof maplibregl === 'undefined' || typeof THREE === 'undefined') return false;
+  try { const c = document.createElement('canvas'); return !!(c.getContext('webgl2') || c.getContext('webgl')); }
+  catch (e) { return false; }
+}
 (async () => {
+  if (!canDraw3D()) {
+    $('loading').textContent = "Campuzzle needs 3D graphics (WebGL), which this browser has turned off or doesn't support. "
+      + 'Try an up-to-date Chrome, Edge, Firefox or Safari, or turn on hardware acceleration in your browser\'s settings.';
+    $('loading').classList.add('fatal');
+    $('startBtn').disabled = true; $('practiceBtn').disabled = true;
+    return;
+  }
   const [loaded] = await Promise.all([loadCampusPack(), initMap()]);
   pack = loaded;
   // A mild-climate campus (California) never shows snow or a dormant winter: its winter looks like spring.

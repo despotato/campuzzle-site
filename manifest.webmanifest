@@ -1,0 +1,13 @@
+{
+  "name": "Campuzzle",
+  "short_name": "Campuzzle",
+  "description": "A daily geography puzzle on university campuses.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#1b1f3a",
+  "theme_color": "#1b1f3a",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}
