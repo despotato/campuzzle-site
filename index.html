@@ -127,6 +127,7 @@
   /* On the map it sits low, above Check here / 3D view, clear of the building search; it steps aside while the
      search's results or the radar are open (they say what to do themselves). */
   body:has(#mapTitle:not(.hidden)) #coach { top: auto; bottom: 84px; }
+  body:has(#mapTitle:not(.hidden)) #coach.dodge { top: 76px; bottom: auto; }
   body:has(#buildingResults:not(.hidden)) #coach, body:has(#radarCard:not(.hidden)) #coach { display: none; }
   #coach.hidden { display: none; }
   /* Stage 2: the hint banner takes the top centre, so the coach moves to the bottom. */
@@ -138,6 +139,7 @@
   /* Phones: under the HUD, so the compass, clue tab and buttons along the bottom stay in view. */
   @media (max-width: 640px) { #coach { top: 104px; padding: 6px 10px; } #coach p { font-size: calc(12px * var(--ts)); }
     body:has(#mapTitle:not(.hidden)) #coach, #coach.low { top: 104px; bottom: auto; }
+    body:has(#mapTitle:not(.hidden)) #coach.dodge { top: auto; bottom: calc(max(18px, env(safe-area-inset-bottom)) + 124px); }
     body:has(#hintScreen:not(.hidden)) #coach { display: none; } }   /* the hint cards fill the screen and say the same */
   #pinTag { position: fixed; left: 0; top: 0; white-space: nowrap; font-size: calc(11px * var(--ts)); padding: 4px 8px; z-index: 5;
     background: #1b1f3aee; border: 2px solid var(--gold); color: var(--gold); cursor: pointer; box-shadow: none; }
@@ -4978,7 +4980,7 @@ async function doCheck() {
   if (game.checksLeft <= 0 && !(game.armedSearch && performance.now() - game.armedSearch < 3000)) {
     game.armedSearch = performance.now();
     sound('final-search-armed');
-    toast('FINAL SEARCH?', 'warm', 'Press Space or tap Check again. If the zone isn\'t here, the round ends.');
+    toast('FINAL SEARCH?', 'warm', 'Press Space or tap Final search again. If the zone isn\'t here, the round ends.');
     return;
   }
   game.armedSearch = 0;
@@ -5864,7 +5866,7 @@ const metresToPx = () => 512 * Math.pow(2, map.getZoom()) / (40075016.686 * Math
 /** Screen positions of the pin's foot and top (the top rises with the camera's tilt). */
 function pinOnScreen() {
   const foot = map.project(game.preview);
-  if (game.mapView) return { x: foot.x, foot: foot.y, top: foot.y };
+  if (game.mapView) return { x: foot.x, foot: foot.y, top: foot.y, diamond: foot.y - 50 };   // the flat diamond's top
   // The scale at the pin itself, not the screen centre (in perspective, nearer pins are bigger): 10 m across the view.
   const side = map.project(offsetPt(game.preview, map.getBearing() + 90, 10));
   const pxPerMetre = Math.hypot(side.x - foot.x, side.y - foot.y) / 10;
@@ -5874,7 +5876,7 @@ function pinOnScreen() {
 function onPreviewPin(point) {
   if (!game.preview) return false;
   const pin = pinOnScreen();
-  return Math.abs(point.x - pin.x) <= 32 && point.y >= pin.top - 32 && point.y <= pin.foot + 24;
+  return Math.abs(point.x - pin.x) <= 32 && point.y >= (pin.diamond ?? pin.top) - 32 && point.y <= pin.foot + 24;
 }
 /**
  * The pin as a 3D object (a dark post, a gold diamond and a pale cap).
@@ -5894,8 +5896,9 @@ function drawPin(lift = 0) {
 /** The pin's label floats above it ("Tap again to walk here"); on the flat map a diamond marks the spot too. */
 function placePreview() {
   const tag = $('pinTag'), flat = $('previewPin');
-  if (!game.preview || !canWalk()) { tag.classList.add('hidden'); flat.classList.add('hidden'); return; }
+  if (!game.preview || !canWalk()) { tag.classList.add('hidden'); flat.classList.add('hidden'); coachDodge(null); return; }
   const pin = pinOnScreen();
+  coachDodge(pin);
   tag.textContent = game.travelling ? 'Walking…' : TOUCH ? 'Tap again to walk here' : 'Click again to walk here';
   tag.classList.remove('hidden');
   const width = tag.offsetWidth, x = pin.x + 14 + width > innerWidth - 8 ? pin.x - 14 - width : pin.x + 14;   // flip left at the edge
@@ -5905,6 +5908,27 @@ function placePreview() {
     flat.querySelector('span').textContent = '';
     flat.classList.remove('hidden');
   } else flat.classList.add('hidden');
+}
+/**
+ * On the map the practice coach sits low; when the pin (or its label) would be under it, it moves up under the
+ * building search instead (or, if the pin is there too, stays put). Both places are measured only when the coach's
+ * text or the window changes, not every frame.
+ */
+let coachSpots = null;
+function coachDodge(pin) {
+  const box = $('coach');
+  const on = pin && game.mapView && !box.classList.contains('hidden') && getComputedStyle(box).display !== 'none';
+  if (!on) { box.classList.remove('dodge'); return; }
+  const key = [$('coachText').textContent, innerWidth, innerHeight, box.className.replace(/\bdodge\b/, '')].join('|');
+  if (coachSpots?.key !== key) {
+    const was = box.classList.contains('dodge');
+    box.classList.remove('dodge'); const home = box.getBoundingClientRect();
+    box.classList.add('dodge'); const away = box.getBoundingClientRect();
+    box.classList.toggle('dodge', was);
+    coachSpots = { key, home, away };
+  }
+  const covers = r => pin.x + 24 > r.left && pin.x - 24 < r.right && pin.foot + 12 > r.top && pin.diamond - 40 < r.bottom;
+  box.classList.toggle('dodge', covers(coachSpots.home) && !covers(coachSpots.away));
 }
 /**
  * In the 3D view (or on the map), a tap on the ground drops a pin there; a tap on the pin or its label (a quick
@@ -6217,8 +6241,10 @@ async function fillResults(r, saveError) {
   }
   countUp($('total'), sc.total);
   // The score compares the walk to the zone with the shortest way; the HUD counted every step, so give that too.
-  $('walked').textContent = fmt(r.metresWalked) + (r.secondsToZone != null && r.metresWalkedInAll > r.metresWalked + 5
-    ? ` (${fmt(r.metresWalkedInAll)} in all)` : '');
+  // Each part keeps itself on one line (a narrow table wrapped "(477 m in / all)").
+  const nowrap = text => Object.assign(document.createElement('span'), { textContent: text, style: 'white-space: nowrap' });
+  $('walked').replaceChildren(nowrap(fmt(r.metresWalked)), ...(r.secondsToZone != null && r.metresWalkedInAll > r.metresWalked + 5
+    ? [' ', nowrap(`(${fmt(r.metresWalkedInAll)} in all)`)] : []));
   $('walked').previousElementSibling.textContent = r.secondsToZone == null ? 'Walked' : 'Walked to the zone';
   $('shortest').textContent = fmt(r.shortestMetres);
   $('zoneTime').textContent = r.secondsToZone == null ? '—' : clock(r.secondsToZone);
@@ -8133,8 +8159,11 @@ function coachEvent(event, b) {
   if (!practice.on) return;
   const tap = TOUCH ? 'Tap' : 'Click', check = TOUCH ? 'tap Check' : 'press Space (or the Check button)';
   const searching = game.checkCount > 0;
+  const finalSearch = TOUCH ? 'tap Final search twice to search here.' : 'press Space twice (or Final search) to search here.';
   if (event === 'started') coach(1, `You're the mascot. A hidden zone is nearby, and ${PHONE.matches ? 'the clue button in the corner shows' : 'the card pinned on the left is'} a clue from inside it. ${tap} the ground ahead to drop a pin.`);
   else if (event === 'previewed') coach(searching ? 4 : 2, `${tap} the pin again to walk there. (${tap} somewhere else to move the pin.)`);
+  else if (event === 'checked' && !b.zoneFound && game.checksLeft <= 0) coach(4, `${b.heat[0].toUpperCase() + b.heat.slice(1)}${b.direction ? `, and the zone is somewhere ${b.direction} of here` : ''}. That was your last check: walk to where you think the zone is, then ${finalSearch} If the zone isn't there, the round ends.`);
+  else if (event === 'moved' && searching && game.checksLeft <= 0) coach(4, `No checks left: ${finalSearch} If the zone isn't here, the round ends.`);
   else if (event === 'moved') coach(searching ? 4 : 3, searching ? `Now ${check} again: warmer or colder?`
     : `Now ${check}. The temperature says how close you are to the zone.`);
   else if (event === 'checked' && b.direction) coach(4, `${b.heat[0].toUpperCase() + b.heat.slice(1)}: still far from the zone. The radar says the zone is somewhere ${b.direction} of this spot (the gold "${b.direction[0].toUpperCase()}" on the compass marks it; click the compass to see the radar again). Drag to turn that way, drop a pin and walk there.`);
@@ -8420,6 +8449,7 @@ function renderHud() {
   if (pips.childElementCount !== total) pips.innerHTML = '<i></i>'.repeat(total);
   [...pips.children].forEach((pip, i) => pip.classList.toggle('used', i < game.checkCount));
   $('checkBtn').textContent = game.checksLeft > 0 ? 'Check' : 'Final search';
+  $('mapCheck').firstChild.textContent = game.checksLeft > 0 ? 'Check here ' : 'Final search ';
   $('stage1').classList.toggle('on', game.phase === 'walk');
   $('stage2').classList.toggle('on', game.phase !== 'walk');
 }
@@ -8431,6 +8461,7 @@ const clock = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math
  * or standing where you last checked, it asks first. The question only takes clicks, Tab and Enter (never Space).
  */
 function spaceCheck() {
+  if (game.checksLeft <= 0) { doCheck(); return; }   // the final search asks for itself (press Space twice)
   const last = checkList[checkList.length - 1];
   const sameSpot = last && game.pos && distOf(last.point, game.pos) < 3;
   if (!game.preview && !sameSpot) { doCheck(); return; }
